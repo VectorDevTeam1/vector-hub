@@ -3439,7 +3439,7 @@ function Library:Window(p)
 					end
 				end)
 				ReopenBtn.Visible = true
-				tw({v = ReopenBtn, t = 0.25, s = Enum.EasingStyle.Back, d = "Out", g = {Position = UDim2.new(0.5, 0, 0, 12), GroupTransparency = 0}}):Play()
+				tw({v = ReopenBtn, t = 0.25, s = Enum.EasingStyle.Back, d = "Out", g = {GroupTransparency = 0}}):Play()
 			else
 				tw({v = ReopenBtn, t = 0.15, s = Enum.EasingStyle.Quad, d = "In", g = {Position = UDim2.new(0.5, 0, 0, -45), GroupTransparency = 1}}):Play()
 				task.delay(0.15, function()
@@ -3460,8 +3460,50 @@ function Library:Window(p)
 			setUIVisibility(false)
 		end)
 
+		-- Allow the collapsed reopen pill to be dragged anywhere on screen.
+		local reopenDragging = false
+		local reopenMoved = false
+		local reopenDragStart = nil
+		local reopenStartPosition = nil
+		local reopenDragInput = nil
+
+		ReopenClick.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				reopenDragging = true
+				reopenMoved = false
+				reopenDragStart = input.Position
+				reopenStartPosition = ReopenBtn.Position
+				reopenDragInput = input
+			end
+		end)
+
+		U.InputChanged:Connect(function(input)
+			if not reopenDragging then return end
+			if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+				local delta = input.Position - reopenDragStart
+				if delta.Magnitude > 5 then reopenMoved = true end
+				if reopenMoved then
+					local halfW = ReopenBtn.AbsoluteSize.X / 2
+					local maxX = math.max(halfW, ScreenGui.AbsoluteSize.X - halfW)
+					local maxY = math.max(0, ScreenGui.AbsoluteSize.Y - ReopenBtn.AbsoluteSize.Y)
+					local x = math.clamp(reopenStartPosition.X.Offset + delta.X, halfW, maxX)
+					local y = math.clamp(reopenStartPosition.Y.Offset + delta.Y, 0, maxY)
+					ReopenBtn.Position = UDim2.new(0, x, 0, y)
+				end
+			end
+		end)
+
+		U.InputEnded:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				reopenDragging = false
+			end
+		end)
+
 		ReopenClick.MouseButton1Click:Connect(function()
-			setUIVisibility(true)
+			if not reopenMoved then
+				setUIVisibility(true)
+			end
+			reopenMoved = false
 		end)
 
 		if keybindConnection then keybindConnection:Disconnect() end
