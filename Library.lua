@@ -1835,11 +1835,12 @@ end
 
 local function DownloadFile(url, path)
     local ok, data = pcall(game.HttpGet, game, url)
-    if ok and data and #data > 0 then
-        pcall(writefile, path, data)
-        return true
+    if not ok or type(data) ~= "string" or data == "" then
+        return false
     end
-    return false
+
+    local writeOk = pcall(writefile, path, data)
+    return writeOk and isfile(path)
 end
 
 local function EnsureStrategiesLocal()
