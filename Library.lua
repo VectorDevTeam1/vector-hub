@@ -376,7 +376,7 @@ local ItemNames = {
     ["139414922355803"] = "Present Clusters(s)"
 }
 
-local executed_actions = {}
+local GetStratFile, RefreshStrategy
 
 -- // tower management core
 TDS = {
@@ -405,7 +405,6 @@ shared["TDS_Table"] = TDS
 function TDS:ResetAllStates()
     table.clear(self.PlacedTowers)
     table.clear(UpgradeHistory)
-    table.clear(executed_actions)
     if Logger and Logger.Clear then
         pcall(function()
             Logger:Clear()
@@ -420,14 +419,41 @@ function TDS:RunStrategy()
         Globals.activeStrategyThread = nil
     end
 
+    local strategyName = Globals.ActiveStrategy or "default"
+    local strategyPath = GetStratFile()
+    if not strategyPath then
+        warn("[Vector] No active strategy is selected.")
+        return false
+    end
+
+    if not isfile(strategyPath) and RefreshStrategy then
+        RefreshStrategy(strategyName)
+    end
+
+    local readOk, code = pcall(readfile, strategyPath)
+    if not readOk or type(code) ~= "string" or code == "" then
+        warn("[Vector] Strategy file could not be read: " .. strategyPath)
+        return false
+    end
+
+    local strategyFn, compileError = loadstring(code)
+    if not strategyFn then
+        warn("[Vector] Strategy compile error: " .. tostring(compileError))
+        return false
+    end
+
     Globals.activeStrategyThread = task.spawn(function()
         Globals.tdsReplaying = true
-        pcall(function()
-            loadstring(readfile(GetStratFile()))()
-        end)
+        local runOk, runError = pcall(strategyFn)
         Globals.tdsReplaying = false
         Globals.activeStrategyThread = nil
+
+        if not runOk then
+            warn("[Vector] Strategy runtime error: " .. tostring(runError))
+        end
     end)
+
+    return true
 end
 
 -- // load & save
@@ -514,9 +540,12 @@ getgenv().IsLifetime = true
 
 -- // === STRATEGY FILE ==========================================
 
-local function GetStratFile()
-    local name = getgenv().ActiveStrategy or Globals.ActiveStrategy or "default"
-    return "Vector_LastStrat_" .. tostring(name) .. ".lua"
+GetStratFile = function()
+    local name = Globals.ActiveStrategy
+    if type(name) ~= "string" or name == "" then
+        return nil
+    end
+    return STRAT_DIR .. "/" .. name .. ".lua"
 end
 
 local isTagChangerRunning = false
@@ -1806,11 +1835,12 @@ end
 
 local function DownloadFile(url, path)
     local ok, data = pcall(game.HttpGet, game, url)
-    if ok and data and #data > 0 then
-        pcall(writefile, path, data)
-        return true
+    if not ok or type(data) ~= "string" or data == "" then
+        return false
     end
-    return false
+
+    local writeOk = pcall(writefile, path, data)
+    return writeOk and isfile(path)
 end
 
 local function EnsureStrategiesLocal()
@@ -1823,9 +1853,10 @@ local function EnsureStrategiesLocal()
     end
 end
 
-local function RefreshStrategy(name)
+RefreshStrategy = function(name)
     local url = AVAILABLE_STRATS[name]
     if not url then return false end
+    EnsureFolder(STRAT_DIR)
     return DownloadFile(url, STRAT_DIR .. "/" .. name .. ".lua")
 end
 
@@ -1848,20 +1879,38 @@ end
 local function StartStrategy(name)
     StopStrategy()
 
+    if type(name) ~= "string" or not AVAILABLE_STRATS[name] then
+        if Window then
+            Window:Notify({Title = "Auto-Strat", Desc = "Неизвестная стратегия: " .. tostring(name), Time = 5, Type = "error"})
+        end
+        return false
+    end
+
     local code = GetStrategyCode(name)
     if not code then
-        if Window then
-            Window:Notify({Title = "Auto-Strat", Desc = "Стратегия не найдена: " .. name, Time = 5, Type = "error"})
+        local downloaded = RefreshStrategy(name)
+        if downloaded then
+            code = GetStrategyCode(name)
         end
-        return
+    end
+
+    if not code then
+        if Window then
+            Window:Notify({Title = "Auto-Strat", Desc = "Не удалось загрузить стратегию: " .. name, Time = 5, Type = "error"})
+        end
+        return false
+    end
+
+    local fn, compileError = loadstring(code)
+    if not fn then
+        if Window then
+            Window:Notify({Title = "Auto-Strat", Desc = "Syntax error: " .. tostring(compileError), Time = 10, Type = "error"})
+        end
+        return false
     end
 
     Globals.ActiveStrategy = name
-    getgenv().ActiveStrategy = name
     SetSetting("ActiveStrategy", name)
-
-    local dest = "Vector_LastStrat_" .. name .. ".lua"
-    pcall(writefile, dest, code)
 
     CurrentStratName = name
     if Window then
@@ -1869,20 +1918,19 @@ local function StartStrategy(name)
     end
 
     CurrentStratThread = task.spawn(function()
-        local fn, err = loadstring(code)
-        if not fn then
-            if Window then
-                Window:Notify({Title = "Auto-Strat", Desc = "Syntax error: " .. tostring(err), Time = 10, Type = "error"})
-            end
-            return
-        end
         local ok, runErr = pcall(fn)
-        if not ok and Logger then
-            Logger:Log("Strategy error: " .. tostring(runErr))
+        if not ok then
+            if Logger then
+                Logger:Log("Strategy error: " .. tostring(runErr))
+            else
+                warn("[Vector] Strategy runtime error: " .. tostring(runErr))
+            end
         end
         CurrentStratThread = nil
         CurrentStratName = nil
     end)
+
+    return true
 end
 
 -- Скачиваем все стратегии при первом запуске
@@ -1939,18 +1987,8 @@ local Automation = Window:Tab({Title = "Automation", Icon = "bot"}) do
         Value = Globals.AutoRejoin,
         Callback = function(v)
             SetSetting("AutoRejoin", v)
-            if isfile(GetStratFile()) then
-                pcall(delfile, GetStratFile())
-            end
-            if v and GameState == "GAME" then
-                if #executed_actions > 0 then
-                    local content = "local TDS = shared.TDSTable or loadstring(game:HttpGet(\"https://raw.githubusercontent.com/VectorDevTeam1/vector-hub/refs/heads/main/Library.lua\"))()\n\n"
-                    content = content .. table.concat(executed_actions, "\n")
-                    writefile(GetStratFile(), content)
-                end
-                if not BackToLobbyRunning then
-                    StartBackToLobby()
-                end
+            if v and GameState == "GAME" and not BackToLobbyRunning then
+                StartBackToLobby()
             end
         end
     })
@@ -1961,18 +1999,8 @@ local Automation = Window:Tab({Title = "Automation", Icon = "bot"}) do
         Value = Globals.AutoRestart,
         Callback = function(v)
             SetSetting("AutoRestart", v)
-            if isfile(GetStratFile()) then
-                pcall(delfile, GetStratFile())
-            end
-            if v and GameState == "GAME" then
-                if #executed_actions > 0 then
-                    local content = "local TDS = shared.TDSTable or loadstring(game:HttpGet(\"https://raw.githubusercontent.com/VectorDevTeam1/vector-hub/refs/heads/main/Library.lua\"))()\n\n"
-                    content = content .. table.concat(executed_actions, "\n")
-                    writefile(GetStratFile(), content)
-                end
-                if not BackToLobbyRunning then
-                    StartBackToLobby()
-                end
+            if v and GameState == "GAME" and not BackToLobbyRunning then
+                StartBackToLobby()
             end
         end
     })
@@ -4106,9 +4134,6 @@ end
 -- lobby
 function TDS:Mode(difficulty, code)
     self.SavedDifficulty = difficulty
-    Globals.ActiveStrategy = difficulty
-    getgenv().ActiveStrategy = difficulty
-    SetSetting("ActiveStrategy", difficulty)
     local targetCode = ""
 
     if IsMobile then
@@ -4599,70 +4624,7 @@ function TDS:MedicChain(...)
     return MedicChainAPI(self, ...)
 end
 
-local function strategyRecordingSetup()
-    local originalMethods = {}
-    local recordableMethods = {
-        "Mode", "Place", "Upgrade", "SetTarget", "Sell", "SellAll", "Ability", "SetOption", "MedicSelect", "MedicChain", "Ready", "VoteSkip", "WaitForWave", "UnlockTimeScale", "TimeScale"
-    }
-
-    for _, methodName in ipairs(recordableMethods) do
-        originalMethods[methodName] = TDS[methodName]
-        TDS[methodName] = function(self, ...)
-            if not Globals.tdsReplaying and GameState == "GAME" then
-                local argumentsList = {...}
-                local stringifiedArguments = {}
-                for _, argumentValue in ipairs(argumentsList) do
-                    local argumentType = type(argumentValue)
-                    if argumentType == "string" then
-                        table.insert(stringifiedArguments, string.format("%q", argumentValue))
-                    elseif argumentType == "number" or argumentType == "boolean" then
-                        table.insert(stringifiedArguments, tostring(argumentValue))
-                    elseif argumentType == "table" then
-                        local parts = {}
-                        for key, val in pairs(argumentValue) do
-                            local keyType = type(key)
-                            local formattedKey
-                            if keyType == "string" then
-                                formattedKey = string.format("[%q]", key)
-                            elseif keyType == "number" then
-                                formattedKey = string.format("[%d]", key)
-                            else
-                                formattedKey = string.format("[%s]", tostring(key))
-                            end
-                            local formattedValue = type(val) == "string" and string.format("%q", val) or tostring(val)
-                            table.insert(parts, formattedKey .. " = " .. formattedValue)
-                        end
-                        table.insert(stringifiedArguments, "{" .. table.concat(parts, ", ") .. "}")
-                    else
-                        table.insert(stringifiedArguments, "nil")
-                    end
-                end
-
-                if methodName == "Mode" then
-                    executed_actions = {}
-                else
-                    local actionString = string.format("TDS:%s(%s)", methodName, table.concat(stringifiedArguments, ", "))
-                    table.insert(executed_actions, actionString)
-
-                    local strategyFileContent = "local TDS = shared.TDSTable or loadstring(game:HttpGet(\"https://raw.githubusercontent.com/VectorDevTeam1/vector-hub/refs/heads/main/Library.lua\"))()\n\n"
-                    strategyFileContent = strategyFileContent .. table.concat(executed_actions, "\n")
-                    writefile(GetStratFile(), strategyFileContent)
-                end
-            end
-
-            return originalMethods[methodName](self, ...)
-        end
-    end
-end
-
-strategyRecordingSetup()
-
-
 -- // === AUTO-STRAT CORE (END) ==================================  ← КОНЕЦ ВСТАВКИ
-
-if GameState == "LOBBY" and Globals.AutoRejoin and isfile(GetStratFile()) then
-    pcall(delfile, GetStratFile())
-end
 
 if GameState == "GAME" and Globals.AutoRejoin and isfile(GetStratFile()) then
     local stratContent = pcall(readfile, GetStratFile()) and readfile(GetStratFile()) or ""
@@ -4927,9 +4889,6 @@ function StartBackToLobby()
                 local health = gameStateReplicator:GetAttribute("Health") or 0
                 if health > 0 then
                     if Globals.AutoRejoin then
-                        if isfile(GetStratFile()) then
-                            pcall(delfile, GetStratFile())
-                        end
                         pcall(HandlePostMatch)
                         break
                     end
@@ -4973,9 +4932,6 @@ function StartBackToLobby()
 
                         repeat task.wait(1) until gameStateReplicator:GetAttribute("GameOver") == false or not Globals.AutoRestart
                     elseif Globals.AutoRejoin then
-                        if isfile(GetStratFile()) then
-                            pcall(delfile, GetStratFile())
-                        end
                         pcall(HandlePostMatch)
                         break
                     end
