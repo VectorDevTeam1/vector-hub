@@ -4448,8 +4448,22 @@ function TDS:Place(TName, px, py, pz, ...)
     local args = {...}
     -- Stack Tower — LIFETIME FREE, проверка Premium убрана
 
-    if GetGameState() ~= "GAME" then
-        WaitForState("GAME", 90)
+    if GameState ~= "GAME" then
+        local deadline = os.clock() + 90
+
+        while GameState ~= "GAME" and os.clock() < deadline do
+            if PlayerGui:FindFirstChild("ReactUniversalHotbar") then
+                GameState = "GAME"
+            elseif PlayerGui:FindFirstChild("ReactLobbyHud") then
+                GameState = "LOBBY"
+            end
+            task.wait(0.25)
+        end
+
+        if GameState ~= "GAME" then
+            warn("[Vector] Place cancelled: game did not start within 90 seconds.")
+            return false
+        end
     end
 
     local existing = {}
