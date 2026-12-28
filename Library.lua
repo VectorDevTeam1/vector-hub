@@ -4613,28 +4613,54 @@ end
 
 local MedicChainAPI
 
-function TDS:MedicChain(...)
+local function MedicChainWrapper(self, ...)
     if not MedicChainAPI then
-        local loaded = loadstring(game:HttpGet(
-            "https://raw.githubusercontent.com/Ceepizz/rya/refs/heads/main/api"
-        ))()
+        local url = "https://raw.githubusercontent.com/Ceepizz/rya/refs/heads/main/api"
 
-        if type(loaded) == "table"
-            and type(loaded.MedicChain) == "function" then
-
-            MedicChainAPI = loaded.MedicChain
-
-        elseif type(loaded) == "function" then
-            MedicChainAPI = loaded
-
-        else
-            warn("[MedicChain] Failed to load API")
+        local httpOk, source = pcall(function()
+            return game:HttpGet(url)
+        end)
+        if not httpOk or type(source) ~= "string" or source == "" then
+            warn("[MedicChain] Could not download API: " .. tostring(source))
             return false
         end
+
+        local compileOk, loader, compileError = pcall(loadstring, source)
+        if not compileOk or type(loader) ~= "function" then
+            warn("[MedicChain] API compile failed: " .. tostring(compileError or loader))
+            return false
+        end
+
+        local loadOk, loaded = pcall(loader)
+        if not loadOk then
+            warn("[MedicChain] API initialization failed: " .. tostring(loaded))
+            return false
+        end
+
+        if type(loaded) == "table" and type(loaded.MedicChain) == "function" then
+            MedicChainAPI = loaded.MedicChain
+        elseif type(loaded) == "function" then
+            MedicChainAPI = loaded
+        else
+            warn("[MedicChain] API did not expose a MedicChain function")
+            return false
+        end
+
+        -- The addon currently installs its own TDS:MedicChain method while loading.
+        -- Keep this guarded wrapper as the public entry point.
+        TDS.MedicChain = MedicChainWrapper
     end
 
-    return MedicChainAPI(self, ...)
+    local callOk, result = pcall(MedicChainAPI, self, ...)
+    if not callOk then
+        warn("[MedicChain] Runtime error: " .. tostring(result))
+        return false
+    end
+
+    return result
 end
+
+TDS.MedicChain = MedicChainWrapper
 
 -- // === AUTO-STRAT CORE (END) ==================================  ← КОНЕЦ ВСТАВКИ
 
