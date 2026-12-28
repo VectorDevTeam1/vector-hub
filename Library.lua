@@ -2317,8 +2317,46 @@ local AutoStrat = Window:Tab({Title = "Auto-Strat", Icon = "play"}) do
     if #stratNames == 0 then stratNames = {"None"} end
 
     local SelectedStrat = stratNames[1]
+    local StrategyDropdown
 
-    AutoStrat:Dropdown({
+    local function RebuildStrategyNames()
+        local names = {}
+        for name in pairs(AVAILABLE_STRATS) do
+            names[#names + 1] = name
+        end
+        table.sort(names)
+        if #names == 0 then names = {"None"} end
+
+        table.clear(stratNames)
+        for _, name in ipairs(names) do
+            stratNames[#stratNames + 1] = name
+        end
+
+        if not table.find(stratNames, SelectedStrat) then
+            SelectedStrat = stratNames[1]
+        end
+
+        -- Dropdown implementations differ between UI versions. Update the
+        -- existing control when its API supports it; otherwise the refreshed
+        -- shared List is used on the next UI rebuild/reopen.
+        if StrategyDropdown then
+            local updated = false
+            for _, methodName in ipairs({"SetList", "UpdateList", "SetValues", "Refresh"}) do
+                local method = StrategyDropdown[methodName]
+                if type(method) == "function" then
+                    local ok = pcall(method, StrategyDropdown, stratNames)
+                    if ok then
+                        updated = true
+                        break
+                    end
+                end
+            end
+            return updated
+        end
+        return false
+    end
+
+    StrategyDropdown = AutoStrat:Dropdown({
         Title = "Strategy:",
         List = stratNames,
         Value = SelectedStrat,
@@ -2362,10 +2400,21 @@ local AutoStrat = Window:Tab({Title = "Auto-Strat", Icon = "play"}) do
         Title = "⟳ Refresh All Strategies",
         Desc = "Скачивает свежие версии с GitHub",
         Callback = function()
+            local downloaded, failed = 0, 0
             for name in pairs(AVAILABLE_STRATS) do
-                RefreshStrategy(name)
+                if RefreshStrategy(name) then
+                    downloaded = downloaded + 1
+                else
+                    failed = failed + 1
+                end
             end
-            Window:Notify({Title = "Auto-Strat", Desc = "Все стратегии обновлены", Time = 3, Type = "normal"})
+
+            local dropdownUpdated = RebuildStrategyNames()
+            local message = ("Файлы: %d обновлено, %d ошибок. Список стратегий синхронизирован."):format(downloaded, failed)
+            if not dropdownUpdated then
+                message = message .. " Если новый пункт не появился сразу, перезапусти вкладку/скрипт: текущая версия UI не предоставляет метод обновления открытого Dropdown."
+            end
+            Window:Notify({Title = "Auto-Strat", Desc = message, Time = 8, Type = failed > 0 and "error" or "normal"})
         end
     })
 
