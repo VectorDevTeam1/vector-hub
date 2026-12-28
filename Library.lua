@@ -163,6 +163,18 @@ end
 
 local GameState = IdentifyGameState()
 
+-- Keep the cached state in sync as the client moves between lobby and match.
+task.spawn(function()
+    while true do
+        if PlayerGui:FindFirstChild("ReactUniversalHotbar") then
+            GameState = "GAME"
+        elseif PlayerGui:FindFirstChild("ReactLobbyHud") then
+            GameState = "LOBBY"
+        end
+        task.wait(0.5)
+    end
+end)
+
 local function StartAntiAfk()
     task.spawn(function()
         local LobbyTimer = 0

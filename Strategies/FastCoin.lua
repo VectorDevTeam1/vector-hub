@@ -26,7 +26,6 @@ task.wait(1)
 --  СТРАТЕГИЯ
 -- ============================================================
 
-TDS:Loadout("Trapper", "Hacker", "Gatling Gun", "Mercenary Base", "Medic")
 TDS:Mode("Fallen")
 TDS:GameInfo("Lay By", {
     HiddenEnemies = true,
@@ -39,9 +38,21 @@ TDS:GameInfo("Lay By", {
     Quarantine = true
 })
 
+-- Load the selected towers after matchmaking has entered the game.
+TDS:Loadout("Trapper", "Hacker", "Gatling Gun", "Mercenary Base", "Medic")
+
 TDS:VoteSkip(8, 29)
 TDS:VoteSkip(33, 39)
-TDS:MedicChain(3, "Hologram")
+
+-- Medic chaining is optional; it must not prevent the main build from starting.
+task.spawn(function()
+    local ok, err = pcall(function()
+        TDS:MedicChain(3, "Hologram")
+    end)
+    if not ok then
+        warn("[FastCoin] MedicChain skipped: " .. tostring(err))
+    end
+end)
 
 TDS:Place("Trapper", -2.6489198207855225, 243, 176)
 TDS:Ready()
