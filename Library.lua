@@ -125,6 +125,7 @@ local AVAILABLE_STRATS = {
     ["Fallen"]   = STRAT_BASE_URL .. "/Fallen.lua",
     ["Hardcore"] = STRAT_BASE_URL .. "/Hardcore.lua",
     ["FastCoin"] = STRAT_BASE_URL .. "/FastCoin.lua",
+    ["FastCoinV2"] = STRAT_BASE_URL .. "/FastCoinV2.lua",
     -- Добавляй новые по аналогии:
     -- ["Badlands"] = STRAT_BASE_URL .. "/Badlands.lua",
 }
