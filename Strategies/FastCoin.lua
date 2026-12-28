@@ -29,7 +29,6 @@ task.wait(1)
 TDS:Mode("Fallen")
 TDS:GameInfo("Lay By", {
     HiddenEnemies = true,
-    Glass = true,
     SpeedyEnemies = true,
     Limitation = true,
     Committed = true,
