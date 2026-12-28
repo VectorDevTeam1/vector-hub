@@ -44,16 +44,6 @@ TDS:Loadout("Trapper", "Hacker", "Gatling Gun", "Mercenary Base", "Medic")
 TDS:VoteSkip(8, 29)
 TDS:VoteSkip(33, 39)
 
--- Medic chaining is optional; it must not prevent the main build from starting.
-task.spawn(function()
-    local ok, err = pcall(function()
-        TDS:MedicChain(3, "Hologram")
-    end)
-    if not ok then
-        warn("[FastCoin] MedicChain skipped: " .. tostring(err))
-    end
-end)
-
 TDS:Place("Trapper", -2.6489198207855225, 243, 176)
 TDS:Ready()
 TDS:UnlockTimeScale()
@@ -127,6 +117,9 @@ TDS:Upgrade(10)
 TDS:Upgrade(10)
 TDS:Upgrade(10)
 TDS:Upgrade(10)
+
+-- Start the Medic chain only after all four Medics are placed and upgraded.
+TDS:MedicChain(3, "Hologram")
 
 TDS:Upgrade(4)
 TDS:SetOption(4, "Unit 1", "Riot Guard")
