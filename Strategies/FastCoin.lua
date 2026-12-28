@@ -41,7 +41,6 @@ TDS:GameInfo("Lay By", {
 TDS:Loadout("Trapper", "Hacker", "Gatling Gun", "Mercenary Base", "Medic")
 
 TDS:VoteSkip(8, 29)
-TDS:VoteSkip(33, 39)
 
 TDS:Place("Trapper", -2.6489198207855225, 243, 176)
 TDS:Ready()
