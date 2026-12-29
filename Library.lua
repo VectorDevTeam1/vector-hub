@@ -3296,7 +3296,7 @@ local RecorderTab = Window:Tab({Title = "Recorder", Icon = "clipboard-list"}) do
                 if folder.Name == "PlayerReplicator" and folder:GetAttribute("UserId") == LocalPlayer.UserId then
                     local equipped = folder:GetAttribute("EquippedTowers")
                     if type(equipped) == "string" then
-                        local json = equipped:match("%\[.*%\]")
+                        local json = equipped:match("%[.*%]")
                         if json then
                             local ok, decoded = pcall(function() return HttpService:JSONDecode(json) end)
                             if ok and type(decoded) == "table" then
