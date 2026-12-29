@@ -10,9 +10,104 @@ end)
 
 local Globals = getgenv()
 
-if shared.TDSTable then
-    return shared.TDSTable
+local PreviousRuntime = Globals.VectorRuntime
+if PreviousRuntime and type(PreviousRuntime.Shutdown) == "function" then
+    pcall(function() PreviousRuntime:Shutdown() end)
 end
+
+local Runtime = {
+    Tasks = {},
+    Connections = {},
+    Stopped = false,
+    ShuttingDown = false
+}
+
+local function TrackTask(thread)
+    if thread and not Runtime.Stopped then
+        Runtime.Tasks[thread] = true
+    elseif thread then
+        pcall(task.cancel, thread)
+    end
+    return thread
+end
+
+local function SpawnTracked(...)
+    return TrackTask(task.spawn(...))
+end
+
+local function DelayTracked(...)
+    return TrackTask(task.delay(...))
+end
+
+local function DeferTracked(...)
+    return TrackTask(task.defer(...))
+end
+
+local function TrackConnection(connection)
+    if connection then
+        if Runtime.Stopped then
+            pcall(function() connection:Disconnect() end)
+        else
+            Runtime.Connections[connection] = true
+        end
+    end
+    return connection
+end
+
+function Runtime:Shutdown()
+    if self.Stopped or self.ShuttingDown then return end
+    self.ShuttingDown = true
+    self.Stopped = true
+
+    local currentThread = coroutine.running()
+    for thread in pairs(self.Tasks) do
+        if thread ~= currentThread then pcall(task.cancel, thread) end
+    end
+    table.clear(self.Tasks)
+
+    for connection in pairs(self.Connections) do
+        pcall(function() connection:Disconnect() end)
+    end
+    table.clear(self.Connections)
+
+    local stopFlags = {
+        "AutoRejoin", "AutoRestart", "AutoPickups", "AutoSkip",
+        "AutoClaimRewards", "ClaimRewards", "AntiLag", "AutoChain",
+        "AutoDJ", "AutoNecro", "TimeScaleEnabled", "AutoMercenary",
+        "AutoMilitary", "SellFarms", "AutoGatling", "Gatlify",
+        "AutoOpenCrates", "AutoReady", "Easy", "AutoMedic",
+        "AutoTrials", "AutoProgressionEnabled", "AutoProgressionLoader",
+        "Snapper", "Disable3DRendering"
+    }
+    for _, key in ipairs(stopFlags) do Globals[key] = false end
+
+    pcall(function()
+        if Globals.activeStrategyThread then
+            task.cancel(Globals.activeStrategyThread)
+            Globals.activeStrategyThread = nil
+        end
+    end)
+
+    pcall(function()
+        local coreGui = game:GetService("CoreGui")
+        local vectorGui = coreGui:FindFirstChild("Vector")
+        if vectorGui then vectorGui:Destroy() end
+    end)
+    pcall(function()
+        local player = game:GetService("Players").LocalPlayer
+        local playerGui = player and player:FindFirstChild("PlayerGui")
+        local recorderGui = playerGui and playerGui:FindFirstChild("vector_recorder_ui")
+        if recorderGui then recorderGui:Destroy() end
+    end)
+
+    if shared.TDSTable then pcall(function() shared.TDSTable.ActiveStrat = false end) end
+    shared.TDSTable = nil
+    shared["TDS_Table"] = nil
+    if Globals.VectorRuntime == self then Globals.VectorRuntime = nil end
+    self.ShuttingDown = false
+end
+
+Globals.VectorRuntime = Runtime
 
 local Players = game:GetService("Players")
 local TeleportService = game:GetService("TeleportService")
@@ -37,7 +132,7 @@ local function SmartTeleportToLobby()
         end
     end)
 
-    task.spawn(function()
+    SpawnTracked(function()
         task.wait(10)
         if Window then
             Window:Notify({
@@ -77,7 +172,7 @@ local function Reconnect()
 end
 
 local function AntiStuck()
-    task.spawn(function()
+    SpawnTracked(function()
         local secondsStuck = 0
 
         while true do
@@ -109,8 +204,8 @@ local function AntiStuck()
 end
 
 AntiStuck()
-task.spawn(Reconnect)
-GuiService.ErrorMessageChanged:Connect(Reconnect)
+SpawnTracked(Reconnect)
+TrackConnection(GuiService.ErrorMessageChanged:Connect(Reconnect))
 
 if not game:IsLoaded() then game.Loaded:Wait() end
 
@@ -145,14 +240,14 @@ local StartBackToLobby
 local platform = UserInputService:GetPlatform()
 local IsMobile = (platform == Enum.Platform.IOS or platform == Enum.Platform.Android)
 
-task.spawn(function()
-    LocalPlayer.Idled:Connect(function()
+SpawnTracked(function()
+    TrackConnection(LocalPlayer.Idled:Connect(function()
         VirtualUser:CaptureController()
         VirtualUser:ClickButton2(Vector2.new(0, 0))
-    end)
+    end))
 end)
 
-task.spawn(function()
+SpawnTracked(function()
     pcall(function()
         RemoteFunc:InvokeServer("Settings", "Update", "Show Nametags", false)
     end)
@@ -176,7 +271,7 @@ end
 local GameState = IdentifyGameState()
 
 -- Keep the cached state in sync as the client moves between lobby and match.
-task.spawn(function()
+SpawnTracked(function()
     while true do
         if PlayerGui:FindFirstChild("ReactUniversalHotbar") then
             GameState = "GAME"
@@ -188,7 +283,7 @@ task.spawn(function()
 end)
 
 local function StartAntiAfk()
-    task.spawn(function()
+    SpawnTracked(function()
         local LobbyTimer = 0
         while GameState == "LOBBY" do
             task.wait(1)
@@ -467,7 +562,7 @@ function TDS:RunStrategy()
         return false
     end
 
-    Globals.activeStrategyThread = task.spawn(function()
+    Globals.activeStrategyThread = SpawnTracked(function()
         Globals.tdsReplaying = true
         local runOk, runError = pcall(strategyFn)
         Globals.tdsReplaying = false
@@ -625,7 +720,7 @@ local function startTagChanger()
         return
     end
     isTagChangerRunning = true
-    task.spawn(function()
+    SpawnTracked(function()
         while Globals.tagName and Globals.tagName ~= "" and Globals.tagName ~= "None" do
             local tag = LocalPlayer:FindFirstChild("Tag")
             if tag then
@@ -643,13 +738,13 @@ local function startTagChanger()
                     tag.Value = Globals.tagName
                 end
                 if not tagChangerConn then
-                    tagChangerConn = tag:GetPropertyChangedSignal("Value"):Connect(function()
+                    tagChangerConn = TrackConnection(tag:GetPropertyChangedSignal("Value"):Connect(function()
                         if Globals.tagName and Globals.tagName ~= "" and Globals.tagName ~= "None" then
                             if tag.Value ~= Globals.tagName then
                                 tag.Value = Globals.tagName
                             end
                         end
-                    end)
+                    end))
                 end
             end
             task.wait(0.5)
@@ -814,11 +909,11 @@ local function HookPrivacyRoot(root)
     for _, inst in ipairs(root:GetDescendants()) do
         AddPrivacyNode(inst)
     end
-    AddPrivacyConn(root.DescendantAdded:Connect(function(inst)
+    AddPrivacyConn(TrackConnection(root.DescendantAdded:Connect(function(inst)
         if GetPrivacyName() then
             AddPrivacyNode(inst)
         end
-    end))
+    end)))
 end
 
 local function SweepPrivacyText(nm)
@@ -863,7 +958,7 @@ local function ApplyStreamerTag()
         StreamerTagConn:Disconnect()
         StreamerTagConn = nil
     end
-    StreamerTagConn = tag:GetPropertyChangedSignal("Value"):Connect(function()
+    StreamerTagConn = TrackConnection(tag:GetPropertyChangedSignal("Value"):Connect(function()
         if not Globals.StreamerMode then
             return
         end
@@ -874,7 +969,7 @@ local function ApplyStreamerTag()
         if tag.Value ~= nm2 then
             tag.Value = nm2
         end
-    end)
+    end))
 end
 
 local function RestoreStreamerTag()
@@ -946,27 +1041,27 @@ local function StartPrivacyMode()
     if ch then
         HookPrivacyRoot(ch)
     end
-    AddPrivacyConn(LocalPlayer.CharacterAdded:Connect(function(NewChar)
+    AddPrivacyConn(TrackConnection(LocalPlayer.CharacterAdded:Connect(function(NewChar)
         if GetPrivacyName() then
             HookPrivacyRoot(NewChar)
             ApplyPrivacyOnce()
         end
-    end))
-    AddPrivacyConn(workspace.ChildAdded:Connect(function(inst)
+    end)))
+    AddPrivacyConn(TrackConnection(workspace.ChildAdded:Connect(function(inst)
         if GetPrivacyName() and inst.Name == "Nametags" then
             HookPrivacyRoot(inst)
             ApplyPrivacyOnce()
         end
-    end))
+    end)))
     local function step()
         if not GetPrivacyName() then
             StopPrivacyMode()
             return
         end
         ApplyPrivacyOnce()
-        task.delay(0.5, step)
+        DelayTracked(0.5, step)
     end
-    task.defer(step)
+    DeferTracked(step)
 end
 
 local function UpdatePrivacyState()
@@ -1118,7 +1213,7 @@ local function UpdatePathVisuals()
 end
 
 local function MissionsUIFix()
-    task.spawn(function()
+    SpawnTracked(function()
         while task.wait(1) do
             pcall(function()
                 local MissionsScrollingFrame = game:GetService("Players").LocalPlayer.PlayerGui.ReactLobbyQuests.quests.missions.scrollingFrame
@@ -1189,7 +1284,7 @@ local function StartAutoOpenCrates()
     for _, crateName in ipairs(CrateList) do
         if crateName == "All" then continue end
 
-        task.spawn(function()
+        SpawnTracked(function()
             while Globals.AutoOpenCrates do
                 if Globals.SelectedCrate == "All" or Globals.SelectedCrate == crateName then
                     local success, res = pcall(function()
@@ -1208,7 +1303,7 @@ local function StartAutoOpenCrates()
         end)
     end
 
-    task.spawn(function()
+    SpawnTracked(function()
         repeat task.wait(1) until not Globals.AutoOpenCrates
         AutoOpenRunning = false
     end)
@@ -1231,7 +1326,7 @@ local function StartAutoReady()
     if AutoReadyRunning or not Globals.AutoReady or GameState ~= "GAME" then return end
     AutoReadyRunning = true
 
-    task.spawn(function()
+    SpawnTracked(function()
         local voteReplicator = ReplicatedStorage:WaitForChild("StateReplicators"):WaitForChild("VoteReplicator")
 
         repeat task.wait(0.1) until voteReplicator:GetAttribute("Enabled") == true and voteReplicator:GetAttribute("Title") == "Ready?"
@@ -1251,7 +1346,7 @@ local function StartEasyMode()
 
     EasyModeRunning = true
 
-    task.spawn(function()
+    SpawnTracked(function()
         local content = nil
 
         while Globals.Easy and content == nil do
@@ -1287,7 +1382,7 @@ local function StartEasyMode()
 end
 
 local function AutoSetDJSong(tower)
-    task.spawn(function()
+    SpawnTracked(function()
         local replicator = tower:WaitForChild("TowerReplicator", 10)
         if not replicator then return end
         if replicator:GetAttribute("Name") ~= "DJ Booth" then return end
@@ -1310,10 +1405,10 @@ local function AutoSetDJSong(tower)
     end)
 end
 
-task.spawn(function()
+SpawnTracked(function()
     local Towers = workspace:WaitForChild("Towers", 10)
     if not Towers then return end
-    Towers.ChildAdded:Connect(AutoSetDJSong)
+    TrackConnection(Towers.ChildAdded:Connect(AutoSetDJSong))
     for _, tower in ipairs(Towers:GetChildren()) do
         AutoSetDJSong(tower)
     end
@@ -1325,11 +1420,11 @@ local function InvalidateSnapCache()
     TowerSnapper.LastHit = nil
     TowerSnapper.LastValid = false
 end
-task.spawn(function()
+SpawnTracked(function()
     local TowersFolder = workspace:WaitForChild("Towers", 30)
     if TowersFolder then
-        TowersFolder.ChildAdded:Connect(InvalidateSnapCache)
-        TowersFolder.ChildRemoved:Connect(InvalidateSnapCache)
+        TrackConnection(TowersFolder.ChildAdded:Connect(InvalidateSnapCache))
+        TrackConnection(TowersFolder.ChildRemoved:Connect(InvalidateSnapCache))
     end
 end)
 
@@ -1584,9 +1679,9 @@ local function HookPlacementSystem()
             end
         end
         if NewPlacementController.Place and NewPlacementController.Place.Connect then
-            NewPlacementController.Place:Connect(function()
+            TrackConnection(NewPlacementController.Place:Connect(function()
                 InvalidateSnapCache()
-            end)
+            end))
         end
         local OrigAdd = Scheduler.add
         Scheduler.add = function(Name, Signal, Callback)
@@ -1820,7 +1915,7 @@ local function UpdateBuffOverlay(CursorPosition, DeltaTime)
     end)
 end
 
-RunService.RenderStepped:Connect(function(DeltaTime)
+TrackConnection(RunService.RenderStepped:Connect(function(DeltaTime)
     if GameState ~= "GAME" then
         ClearBuffVisuals()
         return
@@ -1843,7 +1938,7 @@ RunService.RenderStepped:Connect(function(DeltaTime)
     else
         ClearBuffVisuals()
     end
-end)
+end))
 
 if GameState == "GAME" then
     HookPlacementSystem()
@@ -1975,7 +2070,7 @@ local function StartStrategy(name)
         Window:Notify({Title = "Auto-Strat", Desc = "Запуск: " .. name, Time = 4, Type = "normal"})
     end
 
-    CurrentStratThread = task.spawn(function()
+    CurrentStratThread = SpawnTracked(function()
         SetStrategyStatus("Running: " .. name)
         local ok, runErr = pcall(fn)
         if not ok then
@@ -2000,6 +2095,20 @@ EnsureStrategiesLocal()
 local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/VectorDevTeam1/vector-hub/refs/heads/main/Sources/UI.lua"))()
 
 Window = Library:Window({
+    RestartCallback = function()
+        if Runtime.Stopped then return end
+        Runtime:Shutdown()
+        task.spawn(function()
+            task.wait(0.35)
+            local ok, err = pcall(function()
+                local source = game:HttpGet("https://raw.githubusercontent.com/VectorDevTeam1/vector-hub/refs/heads/main/Library.lua")
+                local chunk, loadError = loadstring(source)
+                assert(chunk, loadError)
+                chunk()
+            end)
+            if not ok then warn("[Vector] Restart failed: " .. tostring(err)) end
+        end)
+    end,
     Title = "Vector",
     Desc = "Без ключей, без заморочек. Vector.",
     Theme = "Default",
@@ -2017,7 +2126,7 @@ Window:Notify({
     Type = "normal"
 })
 
-task.spawn(function()
+SpawnTracked(function()
     local retries = 0
     while retries < 10 do
         local success, inGroup = pcall(LocalPlayer.IsInGroup, LocalPlayer, 4914494)
@@ -2164,7 +2273,7 @@ local Automation = Window:Tab({Title = "Automation", Icon = "bot"}) do
         Callback = function(value)
             SetSetting("DJCustomSongID", value or "")
             if not tonumber(value) then return end
-            task.spawn(function()
+            SpawnTracked(function()
                 local TowersFolder = workspace:FindFirstChild("Towers")
                 if not TowersFolder then return end
                 for _, tower in ipairs(TowersFolder:GetChildren()) do
@@ -2234,7 +2343,7 @@ local Automation = Window:Tab({Title = "Automation", Icon = "bot"}) do
         end
     })
 
-    task.spawn(function()
+    SpawnTracked(function()
         while true do
             local success = CalcLength()
             if success then break end
@@ -2547,7 +2656,7 @@ local Interactive = Window:Tab({Title = "Interactive", Icon = "mouse-pointer-cli
         end
     end
 
-    task.spawn(function()
+    SpawnTracked(function()
         while task.wait(2) do
             RefreshDropdown()
         end
@@ -2877,7 +2986,7 @@ local Interactive = Window:Tab({Title = "Interactive", Icon = "mouse-pointer-cli
             return
         end
         StatsQueued = true
-        task.delay(0.2, function()
+        DelayTracked(0.2, function()
             StatsQueued = false
             UpdateStats()
         end)
@@ -2888,11 +2997,11 @@ local Interactive = Window:Tab({Title = "Interactive", Icon = "mouse-pointer-cli
             return
         end
         if obj.Changed then
-            obj.Changed:Connect(QueueStatsUpdate)
+            TrackConnection(obj.Changed:Connect(QueueStatsUpdate))
         end
-        obj:GetAttributeChangedSignal("Max"):Connect(QueueStatsUpdate)
-        obj:GetAttributeChangedSignal("Required"):Connect(QueueStatsUpdate)
-        obj:GetAttributeChangedSignal("Next"):Connect(QueueStatsUpdate)
+        TrackConnection(obj:GetAttributeChangedSignal("Max"):Connect(QueueStatsUpdate))
+        TrackConnection(obj:GetAttributeChangedSignal("Required"):Connect(QueueStatsUpdate))
+        TrackConnection(obj:GetAttributeChangedSignal("Next"):Connect(QueueStatsUpdate))
     end
 
     local StatNames = {"Coins", "Gems", "TimescaleTickets", "Level", "Triumphs", "Loses", "Experience"}
@@ -2912,25 +3021,25 @@ local Interactive = Window:Tab({Title = "Interactive", Icon = "mouse-pointer-cli
 
     for _, name in ipairs(StatNames) do
         HookStatObj(LocalPlayer:FindFirstChild(name))
-        LocalPlayer:GetAttributeChangedSignal(name):Connect(QueueStatsUpdate)
+        TrackConnection(LocalPlayer:GetAttributeChangedSignal(name):Connect(QueueStatsUpdate))
     end
 
     for _, name in ipairs(ExpAttrNames) do
-        LocalPlayer:GetAttributeChangedSignal(name):Connect(QueueStatsUpdate)
+        TrackConnection(LocalPlayer:GetAttributeChangedSignal(name):Connect(QueueStatsUpdate))
     end
 
-    LocalPlayer.ChildAdded:Connect(function(child)
+    TrackConnection(LocalPlayer.ChildAdded:Connect(function(child)
         if table.find(StatNames, child.Name) then
             HookStatObj(child)
             QueueStatsUpdate()
         end
-    end)
+    end))
 
-    LocalPlayer.ChildRemoved:Connect(function(child)
+    TrackConnection(LocalPlayer.ChildRemoved:Connect(function(child)
         if table.find(StatNames, child.Name) then
             QueueStatsUpdate()
         end
-    end)
+    end))
 
     QueueStatsUpdate()
 end
@@ -3028,7 +3137,7 @@ local Configuration = Window:Tab({Title = "Configuration", Icon = "sliders-horiz
             StickerSpam = v
 
             if StickerSpam then
-                task.spawn(function()
+                SpawnTracked(function()
                     while StickerSpam do
                         for i = 1, 9999 do
                             if not StickerSpam then break end
@@ -3379,9 +3488,9 @@ local RecorderTab = Window:Tab({Title = "Recorder", Icon = "clipboard-list"}) do
     local function BindRecorderFolder(recorderFolder)
         if not recorderFolder or connectedRecorderFolder == recorderFolder then return end
         connectedRecorderFolder = recorderFolder
-        recorderFolder.ChildAdded:Connect(function(tower)
+        TrackConnection(recorderFolder.ChildAdded:Connect(function(tower)
             if not recorderActive then return end
-            task.spawn(function()
+            SpawnTracked(function()
                 local replicator = tower:WaitForChild("TowerReplicator", 5)
                 if not replicator or not recorderActive then return end
                 local ownerId = replicator:GetAttribute("OwnerId")
@@ -3394,15 +3503,15 @@ local RecorderTab = Window:Tab({Title = "Recorder", Icon = "clipboard-list"}) do
                 local pos = typeof(rawPos) == "Vector3" and rawPos or tower:GetPivot().Position
                 RecorderWrite(string.format('TDS:Place("%s", %.3f, %.3f, %.3f)', name, pos.X, pos.Y, pos.Z))
                 RecorderLog("Placed " .. name .. " (#" .. index .. ")")
-                replicator:GetAttributeChangedSignal("Upgrade"):Connect(function()
+                TrackConnection(replicator:GetAttributeChangedSignal("Upgrade"):Connect(function()
                     if recorderActive then
                         RecorderWrite(string.format("TDS:Upgrade(%d)", index))
                         RecorderLog("Upgraded tower #" .. index)
                     end
-                end)
+                end))
             end)
-        end)
-        recorderFolder.ChildRemoved:Connect(function(tower)
+        end))
+        TrackConnection(recorderFolder.ChildRemoved:Connect(function(tower)
             if not recorderActive then return end
             local index = recorderTowers[tower]
             if index then
@@ -3410,16 +3519,16 @@ local RecorderTab = Window:Tab({Title = "Recorder", Icon = "clipboard-list"}) do
                 recorderTowers[tower] = nil
                 RecorderLog("Sold tower #" .. index)
             end
-        end)
+        end))
         RecorderLog("Ready")
     end
 
     BindRecorderFolder(workspace:FindFirstChild("Towers"))
-    workspace.ChildAdded:Connect(function(child)
+    TrackConnection(workspace.ChildAdded:Connect(function(child)
         if child.Name == "Towers" then
             BindRecorderFolder(child)
         end
-    end)
+    end))
 end
 -- // === RECORDER END ===========================================
 
@@ -3583,7 +3692,7 @@ local Settings = Window:Tab({Title = "Settings", Icon = "settings"}) do
     })
 end
 
-RunService.RenderStepped:Connect(function()
+TrackConnection(RunService.RenderStepped:Connect(function()
     if StackEnabled then
         if not StackSphere then
             StackSphere = Instance.new("Part")
@@ -3607,15 +3716,15 @@ RunService.RenderStepped:Connect(function()
     end
 
     UpdatePathVisuals()
-end)
+end))
 
-mouse.Button1Down:Connect(function()
+TrackConnection(mouse.Button1Down:Connect(function()
     if StackEnabled and StackSphere and SelectedTower then
         local pos = StackSphere.Position
         local newpos = Vector3.new(pos.X, pos.Y + 25, pos.Z)
         RemoteFunc:InvokeServer("Troops", "Place", {Rotation = CFrame.new(), Position = newpos}, SelectedTower)
     end
-end)
+end))
 
 -- // currency tracking
 local StartCoins, CurrentTotalCoins, StartGems, CurrentTotalGems = 0, 0, 0, 0
@@ -3926,7 +4035,7 @@ local function MatchReadyUp()
     local voteConnection
     local gameStartedConnection
 
-    voteConnection = voteReplicator.AttributeChanged:Connect(function(attributeName)
+    voteConnection = TrackConnection(voteReplicator.AttributeChanged:Connect(function(attributeName)
         if attributeName == "Enabled" and voteReplicator:GetAttribute("Enabled") == true then
             if voteReplicator:GetAttribute("Title") == "Ready?" then
                 RunVoteSkip()
@@ -3941,13 +4050,13 @@ local function MatchReadyUp()
                 yieldSignal:Fire()
             end
         end
-    end)
+    end))
 
-    gameStartedConnection = gameStateReplicator:GetAttributeChangedSignal("GameStarted"):Connect(function()
+    gameStartedConnection = TrackConnection(gameStateReplicator:GetAttributeChangedSignal("GameStarted"):Connect(function()
         if gameStateReplicator:GetAttribute("GameStarted") == true then
             yieldSignal:Fire()
         end
-    end)
+    end))
 
     yieldSignal.Event:Wait()
 
@@ -4234,7 +4343,7 @@ StartTimeScale = function()
 
     TimeScaleRunning = true
 
-    task.spawn(function()
+    SpawnTracked(function()
         while Globals.TimeScaleEnabled do
             ApplyTimeScaleOnce()
             task.wait(3)
@@ -4395,7 +4504,7 @@ local function DoActivateAbility(TObj, AbName, AbData, IsLooping)
 
     if IsLooping then
         local active = true
-        task.spawn(function()
+        SpawnTracked(function()
             while active do
                 attempt()
                 task.wait(1)
@@ -4625,7 +4734,7 @@ end
 
 -- ingame
 function TDS:VoteSkip(StartWave, EndWave)
-    task.spawn(function()
+    SpawnTracked(function()
         local CurrentWave = GetCurrentWave()
 
         self.LastVoteSkipTarget = self.LastVoteSkipTarget or 0
@@ -4828,7 +4937,7 @@ function TDS:Sell(idx, ReqWave)
 end
 
 function TDS:SellAll(ReqWave)
-    task.spawn(function()
+    SpawnTracked(function()
         if ReqWave then
             repeat task.wait(0.5) until GetCurrentWave() >= ReqWave
         end
@@ -4862,7 +4971,7 @@ function TDS:AutoChain(...)
 
     local running = true
 
-    task.spawn(function()
+    SpawnTracked(function()
         local i = 1
         while running do
             local idx = TowerIndices[i]
@@ -4975,7 +5084,7 @@ if GameState == "GAME" and Globals.AutoRejoin and isfile(GetStratFile()) then
     if stratContent:find(":Loadout%(") then
         TDS.LoadoutPending = true
     end
-    task.spawn(function()
+    SpawnTracked(function()
         task.wait(2)
         TDS:RunStrategy()
     end)
@@ -4994,12 +5103,12 @@ end
 local function StartAutoGatling()
     if AutoGatlingRunning or not Globals.AutoGatling then return end
     AutoGatlingRunning = true
-    task.spawn(function()
+    SpawnTracked(function()
         while Globals.AutoGatling do
             if GameState == "GAME" then
                 if not GatlingExecuted then
                     GatlingExecuted = true
-                    task.spawn(function()
+                    SpawnTracked(function()
                         pcall(function()
                             loadstring(game:HttpGet("https://raw.githubusercontent.com/avtryxz/autogutlin/refs/heads/main/autogutlin.lua"))()
                         end)
@@ -5017,7 +5126,7 @@ end
 local function StartGatlify()
     if GatlifyRunning or not Globals.Gatlify then return end
     GatlifyRunning = true
-    task.spawn(function()
+    SpawnTracked(function()
         while Globals.Gatlify do
             if GameState == "GAME" then
                 if not GatlifyExecuted then
@@ -5049,7 +5158,7 @@ local function StartAutoPickups()
     if AutoPickupsRunning or not Globals.AutoPickups then return end
     AutoPickupsRunning = true
 
-    task.spawn(function()
+    SpawnTracked(function()
         while Globals.AutoPickups do
             local folder = workspace:FindFirstChild("Pickups")
             local hrp = GetRoot()
@@ -5088,16 +5197,16 @@ local function StartAutoPickups()
                     if ok and path.Status == Enum.PathStatus.Success then
                         local waypoints = path:GetWaypoints()
                         local BlockedConn = nil
-                        BlockedConn = path.Blocked:Connect(function()
+                        BlockedConn = TrackConnection(path.Blocked:Connect(function()
                             if BlockedConn then
                                 BlockedConn:Disconnect()
                             end
                             if Globals.AutoPickups then
-                                task.spawn(function()
+                                SpawnTracked(function()
                                     MoveToPos(TargetPos)
                                 end)
                             end
-                        end)
+                        end))
                         for _, wp in ipairs(waypoints) do
                             if not Globals.AutoPickups then
                                 if BlockedConn then
@@ -5155,7 +5264,7 @@ local function StartAutoSkip()
     if AutoSkipRunning or not Globals.AutoSkip then return end
     AutoSkipRunning = true
 
-    task.spawn(function()
+    SpawnTracked(function()
         while Globals.AutoSkip do
             local SkipVisible =
                 PlayerGui:FindFirstChild("ReactOverridesVote")
@@ -5181,7 +5290,7 @@ local function StartClaimRewards()
 
     AutoClaimRewards = true
 
-    task.spawn(function()
+    SpawnTracked(function()
         local ok, err = pcall(function()
             local player = game:GetService("Players").LocalPlayer
             local network = game:GetService("ReplicatedStorage"):WaitForChild("Network", 15)
@@ -5249,7 +5358,7 @@ function StartBackToLobby()
     if BackToLobbyRunning then return end
     BackToLobbyRunning = true
 
-    task.spawn(function()
+    SpawnTracked(function()
         local stateReplicators = ReplicatedStorage:WaitForChild("StateReplicators", 30)
         local gameStateReplicator = stateReplicators and stateReplicators:WaitForChild("GameStateReplicator", 30)
         local voteReplicator = stateReplicators and stateReplicators:WaitForChild("VoteReplicator", 30)
@@ -5273,7 +5382,7 @@ function StartBackToLobby()
                     end
                 else
                     if Globals.AutoRestart then
-                        task.spawn(pcall, HandlePostMatch, true)
+                        SpawnTracked(pcall, HandlePostMatch, true)
                         local lastVoteTime = 0
                         while Globals.AutoRestart do
                             local title = voteReplicator:GetAttribute("Title")
@@ -5297,7 +5406,7 @@ function StartBackToLobby()
                         if not Globals.AutoRestart then break end
 
                         if isfile(GetStratFile()) then
-                            task.spawn(function()
+                            SpawnTracked(function()
                                 repeat
                                     task.wait(0.1)
                                     local towersFolder = workspace:FindFirstChild("Towers")
@@ -5329,7 +5438,7 @@ local function StartAntiLag()
     local settings = settings().Rendering
     settings.QualityLevel = Enum.QualityLevel.Level01
 
-    task.spawn(function()
+    SpawnTracked(function()
         while Globals.AntiLag do
             local TowersFolder = workspace:FindFirstChild("Towers")
             local ClientUnits = workspace:FindFirstChild("ClientUnits")
@@ -5361,7 +5470,7 @@ local function StartAutoChain()
     if AutoChainRunning or not Globals.AutoChain then return end
     AutoChainRunning = true
 
-    task.spawn(function()
+    SpawnTracked(function()
         local idx = 1
 
         while Globals.AutoChain do
@@ -5434,7 +5543,7 @@ local function StartAutoDjBooth()
     if AutoDjRunning or not Globals.AutoDJ then return end
     AutoDjRunning = true
 
-    task.spawn(function()
+    SpawnTracked(function()
         while Globals.AutoDJ do
             local DJ = nil
             local TowersFolder = workspace:FindFirstChild("Towers")
@@ -5546,7 +5655,7 @@ local function StartAutoNecro()
         end
     end
 
-    task.spawn(function()
+    SpawnTracked(function()
         local idx = 1
 
         while Globals.AutoNecro do
@@ -5599,7 +5708,7 @@ local function StartAutoMercenary()
     if AutoMercenaryBaseRunning then return end
     AutoMercenaryBaseRunning = true
 
-    task.spawn(function()
+    SpawnTracked(function()
         while Globals.AutoMercenary do
             local TowersFolder = workspace:FindFirstChild("Towers")
 
@@ -5645,7 +5754,7 @@ local function StartAutoMilitary()
     if AutoMilitaryBaseRunning then return end
     AutoMilitaryBaseRunning = true
 
-    task.spawn(function()
+    SpawnTracked(function()
         while Globals.AutoMilitary do
             local TowersFolder = workspace:FindFirstChild("Towers")
             if TowersFolder then
@@ -5688,7 +5797,7 @@ local function StartSellFarm()
     if SellFarmsRunning or not Globals.SellFarms or GameState ~= "GAME" then return end
     SellFarmsRunning = true
 
-    task.spawn(function()
+    SpawnTracked(function()
         while Globals.SellFarms do
             local CurrentWave = GetCurrentWave()
             if Globals.SellFarmsWave and CurrentWave < Globals.SellFarmsWave then
@@ -5745,7 +5854,7 @@ local function StartMedicChain()
     end
 end
 
-task.spawn(function()
+SpawnTracked(function()
     task.wait(2)
     while true do
         if Globals.AutoPickups and not AutoPickupsRunning then
