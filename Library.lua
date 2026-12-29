@@ -215,6 +215,7 @@ local BackToLobbyRunning = false
 local AutoPickupsRunning = false
 local AutoSkipRunning = false
 local AutoClaimRewards = false
+local ClaimRewardsLobbyProcessed = false
 local AntiLagRunning = false
 local AutoChainRunning = false
 local AutoDjRunning = false
@@ -5180,33 +5181,67 @@ local function StartClaimRewards()
 
     AutoClaimRewards = true
 
-    local player = game:GetService("Players").LocalPlayer
-    local network = game:GetService("ReplicatedStorage"):WaitForChild("Network")
-
-    local SpinTickets = player:WaitForChild("SpinTickets", 15)
-
-    if SpinTickets and SpinTickets.Value > 0 then
-        local TicketCount = SpinTickets.Value
-
-        local DailySpin = network:WaitForChild("DailySpin", 5)
-        local RedeemRemote = DailySpin and DailySpin:WaitForChild("RF:RedeemSpin", 5)
-
-        if RedeemRemote then
-            for i = 1, TicketCount do
-                RedeemRemote:InvokeServer()
-                task.wait(0.5)
+    task.spawn(function()
+        local ok, err = pcall(function()
+            local player = game:GetService("Players").LocalPlayer
+            local network = game:GetService("ReplicatedStorage"):WaitForChild("Network", 15)
+            if not network then
+                warn("[ClaimRewards] Network folder not found")
+                return
             end
+
+            local SpinTickets = player:WaitForChild("SpinTickets", 15)
+            local DailySpin = network:WaitForChild("DailySpin", 5)
+            local RedeemSpin = DailySpin and DailySpin:WaitForChild("RF:RedeemSpin", 5)
+            local RedeemReward = DailySpin and DailySpin:WaitForChild("RF:RedeemReward", 5)
+
+            if SpinTickets and RedeemSpin then
+                local TicketCount = SpinTickets.Value
+                for i = 1, TicketCount do
+                    if not Globals.ClaimRewards or GameState ~= "LOBBY" then
+                        break
+                    end
+                    if SpinTickets.Value <= 0 then
+                        break
+                    end
+
+                    local spinOk, spinErr = pcall(function()
+                        RedeemSpin:InvokeServer()
+                    end)
+                    if not spinOk then
+                        warn("[ClaimRewards] Ticket spin failed: " .. tostring(spinErr))
+                        break
+                    end
+                    task.wait(0.5)
+                end
+            end
+
+            local PlaytimeRewards = network:WaitForChild("PlaytimeRewards", 5)
+            local ClaimReward = PlaytimeRewards and PlaytimeRewards:WaitForChild("RF:ClaimReward", 5)
+            if ClaimReward then
+                for i = 1, 6 do
+                    if not Globals.ClaimRewards or GameState ~= "LOBBY" then
+                        break
+                    end
+                    pcall(function()
+                        ClaimReward:InvokeServer(i)
+                    end)
+                    task.wait(0.5)
+                end
+            end
+
+            if RedeemReward and Globals.ClaimRewards and GameState == "LOBBY" then
+                pcall(function()
+                    RedeemReward:InvokeServer()
+                end)
+            end
+        end)
+
+        if not ok then
+            warn("[ClaimRewards] " .. tostring(err))
         end
-    end
-
-    for i = 1, 6 do
-        local args = { i }
-        network:WaitForChild("PlaytimeRewards"):WaitForChild("RF:ClaimReward"):InvokeServer(unpack(args))
-        task.wait(0.5)
-    end
-
-    game:GetService("ReplicatedStorage").Network.DailySpin["RF:RedeemReward"]:InvokeServer()
-    AutoClaimRewards = false
+        AutoClaimRewards = false
+    end)
 end
 
 function StartBackToLobby()
@@ -5783,13 +5818,16 @@ task.spawn(function()
             StartMedicChain()
         end
 
+        if GameState ~= "LOBBY" then
+            ClaimRewardsLobbyProcessed = false
+        elseif Globals.ClaimRewards and not ClaimRewardsLobbyProcessed and not AutoClaimRewards then
+            ClaimRewardsLobbyProcessed = true
+            StartClaimRewards()
+        end
+
         task.wait(1)
     end
 end)
-
-if Globals.ClaimRewards and not AutoClaimRewards then
-    StartClaimRewards()
-end
 
 MissionsUIFix()
 
