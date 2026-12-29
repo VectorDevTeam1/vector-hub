@@ -441,11 +441,11 @@ do
 				a = true
 				c = i.Position
 				d = o.Position
-				i.Changed:Connect(function()
+				TrackUIConnection(i.Changed:Connect(function()
 					if i.UserInputState == Enum.UserInputState.End then
 						a = false
 					end
-				end)
+				end))
 			end
 		end))
 		TrackUIConnection(t.InputChanged:Connect(function(i)
@@ -2654,7 +2654,7 @@ function Library:Window(p)
 				tw({v = KeyStroke, t = 0.15, g = {Color = Color3.fromRGB(42, 110, 230)}}):Play()
 				tw({v = KeyButton, t = 0.15, g = {TextColor3 = Color3.fromRGB(42, 110, 230), BackgroundColor3 = currentWindowTheme.isLightMode and Color3.fromRGB(220, 235, 255) or Color3.fromRGB(22, 28, 40)}}):Play()
 				local conn
-				conn = U.InputBegan:Connect(function(input)
+				conn = TrackUIConnection(U.InputBegan:Connect(function(input)
 					if input.UserInputType == Enum.UserInputType.Keyboard then
 						Key = input.KeyCode
 						KeyButton.Text = tostring(Key):gsub("Enum.KeyCode.", "")
@@ -2664,7 +2664,7 @@ function Library:Window(p)
 						listening = false
 						pcall(Callback, Key)
 					end
-				end)
+				end))
 			end))
 
 			local New = {}
