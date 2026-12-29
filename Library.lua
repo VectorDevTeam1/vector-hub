@@ -1841,7 +1841,15 @@ end
 -- // === AUTO-STRAT CORE ========================================  ← НАЧАЛО ВСТАВКИ
 
 local CurrentStratThread = nil
-local CurrentStratName   = nil
+local CurrentStratName = nil
+local StrategyStatusLabel = nil
+local StrategyLastState = "Idle"
+local function SetStrategyStatus(value)
+    StrategyLastState = tostring(value)
+    if StrategyStatusLabel then
+        pcall(function() StrategyStatusLabel:SetTitle(StrategyLastState) end)
+    end
+end
 
 local function EnsureFolder(path)
     if not isfolder(path) then pcall(makefolder, path) end
@@ -1911,6 +1919,7 @@ local function StopStrategy()
         CurrentStratThread = nil
     end
     CurrentStratName = nil
+    SetStrategyStatus("Stopped")
 end
 
 local function StartStrategy(name)
@@ -1950,11 +1959,13 @@ local function StartStrategy(name)
     SetSetting("ActiveStrategy", name)
 
     CurrentStratName = name
+    SetStrategyStatus("Starting: " .. name)
     if Window then
         Window:Notify({Title = "Auto-Strat", Desc = "Запуск: " .. name, Time = 4, Type = "normal"})
     end
 
     CurrentStratThread = task.spawn(function()
+        SetStrategyStatus("Running: " .. name)
         local ok, runErr = pcall(fn)
         if not ok then
             if Logger then
@@ -1965,6 +1976,7 @@ local function StartStrategy(name)
         end
         CurrentStratThread = nil
         CurrentStratName = nil
+        SetStrategyStatus(ok and ("Finished: " .. name) or ("Error: " .. name))
     end)
 
     return true
@@ -2462,19 +2474,14 @@ local AutoStrat = Window:Tab({Title = "Auto-Strat", Icon = "play"}) do
 
     AutoStrat:Section({Title = "Status"})
 
-    local StatusLabel = AutoStrat:Label({Title = "Idle", Desc = ""})
-
-    task.spawn(function()
-        while task.wait(1) do
-            pcall(function()
-                if CurrentStratName then
-                    StatusLabel:SetTitle("Running: " .. CurrentStratName)
-                else
-                    StatusLabel:SetTitle("Idle")
-                end
-            end)
-        end
-    end)
+    StrategyStatusLabel = AutoStrat:Label({Title = CurrentStratName and ("Running: " .. CurrentStratName) or ((Globals.ActiveStrategy and Globals.ActiveStrategy ~= "" and Globals.ActiveStrategy ~= "default") and ("Selected: " .. Globals.ActiveStrategy .. " (not running)") or "Idle — no strategy running"), Desc = ""})
+    if CurrentStratName then
+        SetStrategyStatus("Running: " .. CurrentStratName)
+    elseif Globals.ActiveStrategy and Globals.ActiveStrategy ~= "" and Globals.ActiveStrategy ~= "default" then
+        SetStrategyStatus("Selected: " .. Globals.ActiveStrategy .. " (not running)")
+    else
+        SetStrategyStatus("Idle — no strategy running")
+    end
 end
 
 Window:Line()
@@ -3248,7 +3255,159 @@ end
 
 Window:Line()
 
-loadstring(game:HttpGet("https://raw.githubusercontent.com/VectorDevTeam1/vector-hub/refs/heads/main/Sources/Recorder.lua"))()
+-- // === RECORDER IN MAIN GUI ===================================
+local RecorderTab = Window:Tab({Title = "Recorder", Icon = "clipboard-list"}) do
+    RecorderTab:Section({Title = "Strategy Recorder"})
+    RecorderTab:Label({Title = "Records your tower placements, upgrades and sales to Vector_Strat.txt.", Desc = ""})
+    local RecorderStatus = RecorderTab:Label({Title = "Status: Ready", Desc = ""})
+    local recorderActive = false
+    local recorderTowers = {}
+    local recorderTowerCount = 0
+    local recorderFile = "Vector_Strat.txt"
+
+    local function RecorderLog(message)
+        if RecorderStatus then
+            RecorderStatus:SetTitle((recorderActive and "Recording: " or "Status: ") .. message)
+        end
+    end
+
+    local function RecorderWrite(command)
+        if not recorderActive then return end
+        if appendfile then
+            local ok, err = pcall(appendfile, recorderFile, command .. "\\n")
+            if not ok then
+                RecorderLog("Save error: " .. tostring(err))
+            end
+        else
+            RecorderLog("Executor does not support appendfile")
+        end
+    end
+
+    local function StartRecorder()
+        if recorderActive then return end
+        local state = ReplicatedStorage:FindFirstChild("State")
+        local mode = state and state:FindFirstChild("Difficulty") and state.Difficulty.Value or "Unknown"
+        local map = state and state:FindFirstChild("Map") and state.Map.Value or "Unknown"
+        local towers = {"None", "None", "None", "None", "None"}
+        local modifiers = ""
+        local replicators = ReplicatedStorage:FindFirstChild("StateReplicators")
+        if replicators then
+            for _, folder in ipairs(replicators:GetChildren()) do
+                if folder.Name == "PlayerReplicator" and folder:GetAttribute("UserId") == LocalPlayer.UserId then
+                    local equipped = folder:GetAttribute("EquippedTowers")
+                    if type(equipped) == "string" then
+                        local json = equipped:match("%\[.*%\]")
+                        if json then
+                            local ok, decoded = pcall(function() return HttpService:JSONDecode(json) end)
+                            if ok and type(decoded) == "table" then
+                                for i = 1, 5 do towers[i] = decoded[i] or "None" end
+                            end
+                        end
+                    end
+                elseif folder.Name == "ModifierReplicator" then
+                    local votes = folder:GetAttribute("Votes")
+                    if type(votes) == "string" then
+                        local json = votes:match("{.*}")
+                        if json then
+                            local ok, decoded = pcall(function() return HttpService:JSONDecode(json) end)
+                            if ok and type(decoded) == "table" then
+                                local list = {}
+                                for name in pairs(decoded) do list[#list + 1] = name .. " = true" end
+                                modifiers = table.concat(list, ", ")
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        recorderActive = true
+        recorderTowerCount = 0
+        table.clear(recorderTowers)
+        if writefile then
+            local header = string.format(
+                'local TDS = shared.TDSTable or loadstring(game:HttpGet("https://raw.githubusercontent.com/VectorDevTeam1/vector-hub/refs/heads/main/Library.lua"))()\\n\\nTDS:Loadout("%s", "%s", "%s", "%s", "%s")\\nTDS:Mode("%s")\\nTDS:GameInfo("%s", {%s})\\n\\n',
+                towers[1], towers[2], towers[3], towers[4], towers[5], mode, map, modifiers
+            )
+            local ok, err = pcall(writefile, recorderFile, header)
+            if not ok then
+                recorderActive = false
+                RecorderLog("Could not create file: " .. tostring(err))
+                return
+            end
+        else
+            recorderActive = false
+            RecorderLog("Executor does not support writefile")
+            return
+        end
+        RecorderLog("Started | " .. mode .. " | " .. map)
+    end
+
+    local function StopRecorder()
+        if not recorderActive then
+            RecorderLog("Ready")
+            return
+        end
+        recorderActive = false
+        table.clear(recorderTowers)
+        recorderTowerCount = 0
+        RecorderLog("Saved " .. recorderFile)
+    end
+
+    RecorderTab:Button({
+        Title = "▶ Start Recording",
+        Desc = "Begins recording tower actions in the current match",
+        Callback = StartRecorder
+    })
+    RecorderTab:Button({
+        Title = "■ Stop Recording",
+        Desc = "Stops recording and saves Vector_Strat.txt",
+        Callback = StopRecorder
+    })
+
+    local recorderFolder = workspace:FindFirstChild("Towers") or workspace:WaitForChild("Towers", 10)
+    if recorderFolder then
+        recorderFolder.ChildAdded:Connect(function(tower)
+            if not recorderActive then return end
+            task.spawn(function()
+                local replicator = tower:WaitForChild("TowerReplicator", 5)
+                if not replicator or not recorderActive then return end
+                local ownerId = replicator:GetAttribute("OwnerId")
+                if ownerId and ownerId ~= LocalPlayer.UserId then return end
+                recorderTowerCount += 1
+                local index = recorderTowerCount
+                recorderTowers[tower] = index
+                local name = replicator:GetAttribute("Name") or tower.Name
+                local rawPos = replicator:GetAttribute("Position")
+                local pos
+                if typeof(rawPos) == "Vector3" then
+                    pos = rawPos
+                else
+                    pos = tower:GetPivot().Position
+                end
+                RecorderWrite(string.format('TDS:Place("%s", %.3f, %.3f, %.3f)', name, pos.X, pos.Y, pos.Z))
+                RecorderLog("Placed " .. name .. " (#" .. index .. ")")
+                replicator:GetAttributeChangedSignal("Upgrade"):Connect(function()
+                    if recorderActive then
+                        RecorderWrite(string.format("TDS:Upgrade(%d)", index))
+                        RecorderLog("Upgraded tower #" .. index)
+                    end
+                end)
+            end)
+        end)
+        recorderFolder.ChildRemoved:Connect(function(tower)
+            if not recorderActive then return end
+            local index = recorderTowers[tower]
+            if index then
+                RecorderWrite(string.format("TDS:Sell(%d)", index))
+                recorderTowers[tower] = nil
+                RecorderLog("Sold tower #" .. index)
+            end
+        end)
+    else
+        RecorderLog("Towers folder not found; reload in a match")
+    end
+end
+-- // === RECORDER END ===========================================
 
 Window:Line()
 
