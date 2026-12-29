@@ -1566,7 +1566,7 @@ function Library:Window(p)
 	WindowControls.AnchorPoint = Vector2.new(1, 0.5)
 	WindowControls.BackgroundTransparency = 1
 	WindowControls.Position = UDim2.new(1, -14, 0.5, 0)
-	WindowControls.Size = UDim2.new(0, 115, 0, 24)
+	WindowControls.Size = UDim2.new(0, 145, 0, 24)
 
 	WinLayout.Parent = WindowControls
 	WinLayout.FillDirection = Enum.FillDirection.Horizontal
@@ -1584,13 +1584,39 @@ function Library:Window(p)
 	DiscordBtn.ImageColor3 = Color3.fromRGB(150, 150, 160)
 	DiscordBtn.LayoutOrder = 2
 
+	local RestartBtn = Instance.new("ImageButton")
+	RestartBtn.Name = "Restart"
+	RestartBtn.Parent = WindowControls
+	RestartBtn.BackgroundTransparency = 1
+	RestartBtn.Size = UDim2.new(0, 16, 0, 16)
+	local restartIcon = gl("refresh-cw")
+	RestartBtn.Image = restartIcon.Image
+	RestartBtn.ImageRectSize = restartIcon.ImageRectSize
+	RestartBtn.ImageRectOffset = restartIcon.ImageRectPosition
+	RestartBtn.ImageColor3 = Color3.fromRGB(150, 150, 160)
+	RestartBtn.LayoutOrder = 3
+
+	RestartBtn.MouseEnter:Connect(function()
+		tw({v = RestartBtn, t = 0.15, g = {ImageColor3 = Color3.fromRGB(255, 190, 60)}}):Play()
+	end)
+	RestartBtn.MouseLeave:Connect(function()
+		tw({v = RestartBtn, t = 0.15, g = {ImageColor3 = currentWindowTheme.isLightMode and Color3.fromRGB(80, 85, 95) or Color3.fromRGB(150, 150, 160)}}):Play()
+	end)
+	RestartBtn.MouseButton1Click:Connect(function()
+		if type(p.RestartCallback) == "function" then
+			p.RestartCallback()
+		else
+			Tabs:Notify({Title = "Restart unavailable", Desc = "No restart handler was provided.", Time = 3, Type = "error"})
+		end
+	end)
+
 	Minisize_1.Name = "Minimize"
 	Minisize_1.Parent = WindowControls
 	Minisize_1.BackgroundTransparency = 1
 	Minisize_1.Size = UDim2.new(0, 14, 0, 14)
 	Minisize_1.Image = "rbxassetid://10734896206"
 	Minisize_1.ImageColor3 = Color3.fromRGB(150, 150, 160)
-	Minisize_1.LayoutOrder = 3
+	Minisize_1.LayoutOrder = 4
 
 	Close_1.Name = "Close"
 	Close_1.Parent = WindowControls
@@ -1598,7 +1624,7 @@ function Library:Window(p)
 	Close_1.Size = UDim2.new(0, 14, 0, 14)
 	Close_1.Image = "rbxassetid://15082305656"
 	Close_1.ImageColor3 = Color3.fromRGB(150, 150, 160)
-	Close_1.LayoutOrder = 4
+	Close_1.LayoutOrder = 5
 
 	DiscordBtn.MouseEnter:Connect(function()
 		tw({v = DiscordBtn, t = 0.15, g = {ImageColor3 = Color3.fromRGB(88, 101, 242)}}):Play()
@@ -1654,6 +1680,7 @@ function Library:Window(p)
 		tw({v = BreadcrumbHeader, t = 0.25, g = {TextColor3 = isLight and Color3.fromRGB(20, 24, 33) or Color3.fromRGB(250, 250, 255)}}):Play()
 		tw({v = SessionHeader, t = 0.25, g = {TextColor3 = isLight and Color3.fromRGB(110, 115, 130) or Color3.fromRGB(155, 155, 170)}}):Play()
 		tw({v = Minisize_1, t = 0.25, g = {ImageColor3 = isLight and Color3.fromRGB(80, 85, 95) or Color3.fromRGB(150, 150, 160)}}):Play()
+		tw({v = RestartBtn, t = 0.25, g = {ImageColor3 = isLight and Color3.fromRGB(80, 85, 95) or Color3.fromRGB(150, 150, 160)}}):Play()
 		tw({v = Close_1, t = 0.25, g = {ImageColor3 = isLight and Color3.fromRGB(80, 85, 95) or Color3.fromRGB(150, 150, 160)}}):Play()
 		tw({v = DiscordBtn, t = 0.25, g = {ImageColor3 = isLight and Color3.fromRGB(80, 85, 95) or Color3.fromRGB(150, 150, 160)}}):Play()
 		tw({v = ReopenBtn, t = 0.25, g = {BackgroundColor3 = isLight and Color3.fromRGB(242, 244, 248) or Color3.fromRGB(15, 15, 18)}}):Play()
