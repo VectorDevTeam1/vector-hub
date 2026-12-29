@@ -2456,7 +2456,7 @@ local AutoStrat = Window:Tab({Title = "Auto-Strat", Icon = "play"}) do
                 message = message .. " Перезапусти вкладку/скрипт, если пункт не появился."
             end
             warn("[Vector] Strategy refresh report: " .. message)
-            Window:Notify({Title = "Auto-Strat", Desc = message, Time = 12, Type = failed > 0 or not incidentExists and "error" or "normal"})
+            Window:Notify({Title = "Auto-Strat", Desc = message, Time = 12, Type = (failed > 0 or not incidentExists) and "error" or "normal"})
         end
     })
 
