@@ -3364,8 +3364,10 @@ local RecorderTab = Window:Tab({Title = "Recorder", Icon = "clipboard-list"}) do
         Callback = StopRecorder
     })
 
-    local recorderFolder = workspace:FindFirstChild("Towers") or workspace:WaitForChild("Towers", 10)
-    if recorderFolder then
+    local connectedRecorderFolder = nil
+    local function BindRecorderFolder(recorderFolder)
+        if not recorderFolder or connectedRecorderFolder == recorderFolder then return end
+        connectedRecorderFolder = recorderFolder
         recorderFolder.ChildAdded:Connect(function(tower)
             if not recorderActive then return end
             task.spawn(function()
@@ -3378,12 +3380,7 @@ local RecorderTab = Window:Tab({Title = "Recorder", Icon = "clipboard-list"}) do
                 recorderTowers[tower] = index
                 local name = replicator:GetAttribute("Name") or tower.Name
                 local rawPos = replicator:GetAttribute("Position")
-                local pos
-                if typeof(rawPos) == "Vector3" then
-                    pos = rawPos
-                else
-                    pos = tower:GetPivot().Position
-                end
+                local pos = typeof(rawPos) == "Vector3" and rawPos or tower:GetPivot().Position
                 RecorderWrite(string.format('TDS:Place("%s", %.3f, %.3f, %.3f)', name, pos.X, pos.Y, pos.Z))
                 RecorderLog("Placed " .. name .. " (#" .. index .. ")")
                 replicator:GetAttributeChangedSignal("Upgrade"):Connect(function()
@@ -3403,9 +3400,15 @@ local RecorderTab = Window:Tab({Title = "Recorder", Icon = "clipboard-list"}) do
                 RecorderLog("Sold tower #" .. index)
             end
         end)
-    else
-        RecorderLog("Towers folder not found; reload in a match")
+        RecorderLog("Ready")
     end
+
+    BindRecorderFolder(workspace:FindFirstChild("Towers"))
+    workspace.ChildAdded:Connect(function(child)
+        if child.Name == "Towers" then
+            BindRecorderFolder(child)
+        end
+    end)
 end
 -- // === RECORDER END ===========================================
 
