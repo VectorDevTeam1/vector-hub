@@ -3568,8 +3568,10 @@ local DetectActivityTab = Window:Tab({Title = "DETECT ACTIVITY", Icon = "activit
         local elapsed = string.format("%.3f", os.clock())
         detectLines[#detectLines + 1] = string.format("[%s | +%ss] [%s] %s", stamp, elapsed, category, message)
         if DetectStatus then
-            DetectStatus:SetTitle("Recording: " .. tostring(#detectLines) .. " events")
-            DetectStatus:SetDesc(message)
+            pcall(function()
+                DetectStatus:SetTitle("Recording: " .. tostring(#detectLines) .. " events")
+                DetectStatus:SetDesc(message)
+            end)
         end
     end
 
@@ -3725,16 +3727,22 @@ local DetectActivityTab = Window:Tab({Title = "DETECT ACTIVITY", Icon = "activit
         if writefile then
             local ok, err = pcall(writefile, DetectFileName, content)
             if ok then
-                DetectStatus:SetTitle("Saved: " .. DetectFileName)
-                DetectStatus:SetDesc(tostring(#detectLines) .. " events saved")
-                Window:Notify({Title = "Detection Saved", Desc = DetectFileName, Time = 4, Type = "normal"})
+                pcall(function()
+                    DetectStatus:SetTitle("Saved: " .. DetectFileName)
+                    DetectStatus:SetDesc(tostring(#detectLines) .. " events saved")
+                    Window:Notify({Title = "Detection Saved", Desc = DetectFileName, Time = 4, Type = "normal"})
+                end)
             else
-                DetectStatus:SetTitle("Save failed")
-                DetectStatus:SetDesc(tostring(err))
+                pcall(function()
+                    DetectStatus:SetTitle("Save failed")
+                    DetectStatus:SetDesc(tostring(err))
+                end)
             end
         else
-            DetectStatus:SetTitle("Save unavailable")
-            DetectStatus:SetDesc("Executor does not support writefile")
+            pcall(function()
+                DetectStatus:SetTitle("Save unavailable")
+                DetectStatus:SetDesc("Executor does not support writefile")
+            end)
         end
     end
 
