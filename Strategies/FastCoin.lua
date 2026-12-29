@@ -88,8 +88,6 @@ TDS:Upgrade(1)
 TDS:SetOption(1, "Trap", "Bear Traps")
 TDS:Upgrade(2)
 TDS:SetOption(2, "Trap", "Bear Traps")
-TDS:Upgrade(3)
-TDS:Upgrade(3)
 
 TDS:Place("Medic", -3.2032668590545654, 243, 148.5342254638672)
 TDS:Upgrade(7)
