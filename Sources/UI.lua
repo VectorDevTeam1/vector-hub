@@ -257,6 +257,50 @@ ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.DisplayOrder = 999
 ScreenGui.Parent = game:GetService("CoreGui")
 
+local UIStopped = false
+local UIConnections = {}
+local UITasks = {}
+
+local function TrackUIConnection(connection)
+    if connection then
+        if UIStopped then pcall(function() connection:Disconnect() end)
+        else UIConnections[connection] = true end
+    end
+    return connection
+end
+
+local function TrackUITask(thread)
+    if thread and not UIStopped then UITasks[thread] = true
+    elseif thread then pcall(task.cancel, thread) end
+    return thread
+end
+
+local function UISpawnTracked(...)
+    return TrackUITask(task.spawn(...))
+end
+
+local function UIDelayTracked(...)
+    return TrackUITask(task.delay(...))
+end
+
+local function UIDeferTracked(...)
+    return TrackUITask(task.defer(...))
+end
+
+ScreenGui.Destroying:Connect(function()
+    if UIStopped then return end
+    UIStopped = true
+    local currentThread = coroutine.running()
+    for thread in pairs(UITasks) do
+        if thread ~= currentThread then pcall(task.cancel, thread) end
+    end
+    table.clear(UITasks)
+    for connection in pairs(UIConnections) do
+        pcall(function() connection:Disconnect() end)
+    end
+    table.clear(UIConnections)
+end)
+
 local U, Tw = game:GetService("UserInputService"), game:GetService("TweenService")
 
 local currentWindowTheme = {
@@ -381,9 +425,9 @@ do
 	end
 
 	function changecanvas(ScrollingFrame, UIListLayout, Plus)
-		UIListLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		TrackUIConnection(UIListLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
 			ScrollingFrame.CanvasSize = UDim2.new(0, 0, 0, UIListLayout.AbsoluteContentSize.Y + (Plus or 10))
-		end)
+		end))
 	end
 
 	function lak(t, o)
@@ -392,7 +436,7 @@ do
 			local dt = i.Position - c
 			tw({v = o, t = 0.04, s = Enum.EasingStyle.Linear, d = "InOut", g = {Position = UDim2.new(d.X.Scale, d.X.Offset + dt.X, d.Y.Scale, d.Y.Offset + dt.Y)}}):Play()
 		end
-		t.InputBegan:Connect(function(i)
+		TrackUIConnection(t.InputBegan:Connect(function(i)
 			if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
 				a = true
 				c = i.Position
@@ -403,17 +447,17 @@ do
 					end
 				end)
 			end
-		end)
-		t.InputChanged:Connect(function(i)
+		end))
+		TrackUIConnection(t.InputChanged:Connect(function(i)
 			if i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch then
 				b = i
 			end
-		end)
-		U.InputChanged:Connect(function(i)
+		end))
+		TrackUIConnection(U.InputChanged:Connect(function(i)
 			if i == b and a then
 				u(i)
 			end
-		end)
+		end))
 	end
 
 	function click(p)
@@ -460,9 +504,9 @@ do
 		}
 
 		local expandTween = Tw:Create(Ripple, tweenInfo, goal)
-		expandTween.Completed:Connect(function()
+		TrackUIConnection(expandTween.Completed:Connect(function()
 			Ripple:Destroy()
-		end)
+		end))
 		expandTween:Play()
 	end
 
@@ -581,7 +625,7 @@ do
 		end
 
 		local function updateSize()
-			task.defer(function()
+			UIDeferTracked(function()
 				local newSize = math.max(36, UIListLayout_2.AbsoluteContentSize.Y + 14)
 				if RealBackground.Size.Y.Offset ~= newSize then
 					RealBackground.Size = UDim2.new(1, 0, 0, newSize)
@@ -589,10 +633,10 @@ do
 			end)
 		end
 
-		task.delay(0.05, updateSize)
-		UIListLayout_2:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(updateSize)
+		UIDelayTracked(0.05, updateSize)
+		TrackUIConnection(UIListLayout_2:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(updateSize))
 
-		Background.MouseEnter:Connect(function()
+		TrackUIConnection(Background.MouseEnter:Connect(function()
 			if currentWindowTheme.isLightMode then
 				tw({v = Background, t = 0.15, g = {BackgroundColor3 = Color3.fromRGB(236, 240, 248)}}):Play()
 				tw({v = UIStroke_1, t = 0.15, g = {Color = Color3.fromRGB(205, 212, 228)}}):Play()
@@ -600,8 +644,8 @@ do
 				tw({v = Background, t = 0.15, g = {BackgroundColor3 = Color3.fromRGB(26, 26, 34)}}):Play()
 				tw({v = UIStroke_1, t = 0.15, g = {Color = Color3.fromRGB(52, 52, 64)}}):Play()
 			end
-		end)
-		Background.MouseLeave:Connect(function()
+		end))
+		TrackUIConnection(Background.MouseLeave:Connect(function()
 			if currentWindowTheme.isLightMode then
 				tw({v = Background, t = 0.2, g = {BackgroundColor3 = Color3.fromRGB(246, 248, 252)}}):Play()
 				tw({v = UIStroke_1, t = 0.2, g = {Color = Color3.fromRGB(228, 232, 242)}}):Play()
@@ -609,7 +653,7 @@ do
 				tw({v = Background, t = 0.2, g = {BackgroundColor3 = Color3.fromRGB(22, 22, 28)}}):Play()
 				tw({v = UIStroke_1, t = 0.2, g = {Color = Color3.fromRGB(36, 36, 44)}}):Play()
 			end
-		end)
+		end))
 
 		local f = {}
 
@@ -821,7 +865,7 @@ do
 			tw({v = DropdownSelect, t = 0.15, s = Enum.EasingStyle.Quad, d = "Out", g = {Size = UDim2.new(0, 150, 0, contentHeight)}}):Play()
 		end
 
-		TextBox_1.Changed:Connect(function()
+		TrackUIConnection(TextBox_1.Changed:Connect(function()
 			local search = string.lower(TextBox_1.Text)
 			local hasSearch = (search ~= "")
 			for _, v in ipairs(ScrollingFrame_1:GetChildren()) do
@@ -833,7 +877,7 @@ do
 				end
 			end
 			updateDropdownSize()
-		end)
+		end))
 
 		local function open()
 			if isopen then return end
@@ -853,13 +897,13 @@ do
 			tw({v = ImageLabel_1, t = 0.15, s = Enum.EasingStyle.Quad, d = "Out", g = {Rotation = 0}}):Play()
 			local gf = tw({v = DropdownSelect, t = 0.15, s = Enum.EasingStyle.Quad, d = "Out", g = {Size = UDim2.new(0, 150, 0, 0)}})
 			gf:Play()
-			gf.Completed:Connect(function()
+			TrackUIConnection(gf.Completed:Connect(function()
 				DropdownSelect.Visible = false
 				isopen = false
-			end)
+			end))
 		end
 
-		U.InputBegan:Connect(function(A)
+		TrackUIConnection(U.InputBegan:Connect(function(A)
 			if (A.UserInputType == Enum.UserInputType.MouseButton1 or A.UserInputType == Enum.UserInputType.Touch) and isopen then
 				local B, C = DropdownSelect.AbsolutePosition, DropdownSelect.AbsoluteSize
 				local MousePos = game:GetService("Players").LocalPlayer:GetMouse()
@@ -867,15 +911,15 @@ do
 					close()
 				end
 			end
-		end)
+		end))
 
-		Click.MouseButton1Click:Connect(function()
+		TrackUIConnection(Click.MouseButton1Click:Connect(function()
 			if not isopen then
 				open()
 			else
 				close()
 			end
-		end)
+		end))
 
 		local itemslist = {}
 		local selectedValues = {}
@@ -963,21 +1007,21 @@ do
 				tw({v = Item_1, t = 0.12, s = Enum.EasingStyle.Quad, d = "Out", g = {BackgroundColor3 = Color3.fromRGB(42, 110, 230)}}):Play()
 			end
 
-			ClickItem.MouseEnter:Connect(function()
+			TrackUIConnection(ClickItem.MouseEnter:Connect(function()
 				if (Multi and not selectedValues[text]) or (not Multi and Value ~= text) then
 					tw({v = Item_1, t = 0.12, g = {BackgroundColor3 = Color3.fromRGB(34, 34, 44)}}):Play()
 					tw({v = TextLabel_1, t = 0.12, g = {TextColor3 = Color3.fromRGB(230, 230, 240)}}):Play()
 				end
-			end)
+			end))
 
-			ClickItem.MouseLeave:Connect(function()
+			TrackUIConnection(ClickItem.MouseLeave:Connect(function()
 				if (Multi and not selectedValues[text]) or (not Multi and Value ~= text) then
 					tw({v = Item_1, t = 0.15, g = {BackgroundColor3 = Color3.fromRGB(24, 24, 30)}}):Play()
 					tw({v = TextLabel_1, t = 0.15, g = {TextColor3 = Color3.fromRGB(160, 160, 170)}}):Play()
 				end
-			end)
+			end))
 
-			ClickItem.MouseButton1Click:Connect(function()
+			TrackUIConnection(ClickItem.MouseButton1Click:Connect(function()
 				if Multi then
 					if selectedValues[text] then
 						selectedValues[text] = nil
@@ -1011,7 +1055,7 @@ do
 					TextLabelValue_1.Text = text
 					pcall(Callback, TextLabelValue_1.Text)
 				end
-			end)
+			end))
 
 			local function isValueInTable(val, tbl)
 				if type(tbl) ~= "table" then return false end
@@ -1021,7 +1065,7 @@ do
 				return false
 			end
 
-			task.delay(0, function()
+			UIDelayTracked(0, function()
 				if Multi then
 					if isValueInTable(text, Value) then
 						hasselect()
@@ -1281,16 +1325,16 @@ function Library:Window(p)
 	ReopenClick.Text = ""
 	ReopenClick.ZIndex = 15
 
-	ReopenClick.MouseEnter:Connect(function()
+	TrackUIConnection(ReopenClick.MouseEnter:Connect(function()
 		tw({v = ReopenStroke, t = 0.15, g = {Color = Color3.fromRGB(42, 110, 230)}}):Play()
 		tw({v = ReopenKeybind, t = 0.15, g = {TextColor3 = Color3.fromRGB(255, 255, 255)}}):Play()
 		tw({v = ReopenBtn, t = 0.15, g = {BackgroundColor3 = currentWindowTheme.isLightMode and Color3.fromRGB(230, 235, 245) or Color3.fromRGB(24, 24, 32)}}):Play()
-	end)
-	ReopenClick.MouseLeave:Connect(function()
+	end))
+	TrackUIConnection(ReopenClick.MouseLeave:Connect(function()
 		tw({v = ReopenStroke, t = 0.15, g = {Color = currentWindowTheme.isLightMode and Color3.fromRGB(218, 222, 232) or Color3.fromRGB(48, 48, 60)}}):Play()
 		tw({v = ReopenKeybind, t = 0.15, g = {TextColor3 = currentWindowTheme.isLightMode and Color3.fromRGB(110, 115, 130) or Color3.fromRGB(150, 150, 165)}}):Play()
 		tw({v = ReopenBtn, t = 0.15, g = {BackgroundColor3 = currentWindowTheme.isLightMode and Color3.fromRGB(242, 244, 248) or Color3.fromRGB(15, 15, 18)}}):Play()
-	end)
+	end))
 
 	addToTheme('Shadow', Shadow_1)
 	addToTheme('Background', Background_1)
@@ -1450,7 +1494,7 @@ function Library:Window(p)
 	local pl = game.Players.LocalPlayer
 	if pl then
 		AvatarImage.Image = "rbxthumb://type=AvatarHeadShot&id="..pl.UserId.."&w=150&h=150"
-		task.spawn(function()
+		UISpawnTracked(function()
 			pcall(function()
 				local thumb, isReady = game.Players:GetUserThumbnailAsync(pl.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
 				if isReady and thumb and thumb ~= "" then
@@ -1596,19 +1640,19 @@ function Library:Window(p)
 	RestartBtn.ImageColor3 = Color3.fromRGB(150, 150, 160)
 	RestartBtn.LayoutOrder = 3
 
-	RestartBtn.MouseEnter:Connect(function()
+	TrackUIConnection(RestartBtn.MouseEnter:Connect(function()
 		tw({v = RestartBtn, t = 0.15, g = {ImageColor3 = Color3.fromRGB(255, 190, 60)}}):Play()
-	end)
-	RestartBtn.MouseLeave:Connect(function()
+	end))
+	TrackUIConnection(RestartBtn.MouseLeave:Connect(function()
 		tw({v = RestartBtn, t = 0.15, g = {ImageColor3 = currentWindowTheme.isLightMode and Color3.fromRGB(80, 85, 95) or Color3.fromRGB(150, 150, 160)}}):Play()
-	end)
-	RestartBtn.MouseButton1Click:Connect(function()
+	end))
+	TrackUIConnection(RestartBtn.MouseButton1Click:Connect(function()
 		if type(p.RestartCallback) == "function" then
 			p.RestartCallback()
 		else
 			Tabs:Notify({Title = "Restart unavailable", Desc = "No restart handler was provided.", Time = 3, Type = "error"})
 		end
-	end)
+	end))
 
 	Minisize_1.Name = "Minimize"
 	Minisize_1.Parent = WindowControls
@@ -1626,26 +1670,26 @@ function Library:Window(p)
 	Close_1.ImageColor3 = Color3.fromRGB(150, 150, 160)
 	Close_1.LayoutOrder = 5
 
-	DiscordBtn.MouseEnter:Connect(function()
+	TrackUIConnection(DiscordBtn.MouseEnter:Connect(function()
 		tw({v = DiscordBtn, t = 0.15, g = {ImageColor3 = Color3.fromRGB(88, 101, 242)}}):Play()
-	end)
-	DiscordBtn.MouseLeave:Connect(function()
+	end))
+	TrackUIConnection(DiscordBtn.MouseLeave:Connect(function()
 		tw({v = DiscordBtn, t = 0.15, g = {ImageColor3 = currentWindowTheme.isLightMode and Color3.fromRGB(80, 85, 95) or Color3.fromRGB(150, 150, 160)}}):Play()
-	end)
+	end))
 
-	Minisize_1.MouseEnter:Connect(function()
+	TrackUIConnection(Minisize_1.MouseEnter:Connect(function()
 		tw({v = Minisize_1, t = 0.15, g = {ImageColor3 = Color3.fromRGB(255, 255, 255)}}):Play()
-	end)
-	Minisize_1.MouseLeave:Connect(function()
+	end))
+	TrackUIConnection(Minisize_1.MouseLeave:Connect(function()
 		tw({v = Minisize_1, t = 0.15, g = {ImageColor3 = currentWindowTheme.isLightMode and Color3.fromRGB(80, 85, 95) or Color3.fromRGB(150, 150, 160)}}):Play()
-	end)
+	end))
 
-	Close_1.MouseEnter:Connect(function()
+	TrackUIConnection(Close_1.MouseEnter:Connect(function()
 		tw({v = Close_1, t = 0.15, g = {ImageColor3 = Color3.fromRGB(70, 130, 255)}}):Play()
-	end)
-	Close_1.MouseLeave:Connect(function()
+	end))
+	TrackUIConnection(Close_1.MouseLeave:Connect(function()
 		tw({v = Close_1, t = 0.15, g = {ImageColor3 = currentWindowTheme.isLightMode and Color3.fromRGB(80, 85, 95) or Color3.fromRGB(150, 150, 160)}}):Play()
-	end)
+	end))
 
 	local ThemeToggleBtn = Instance.new("ImageButton")
 	ThemeToggleBtn.Name = "ThemeToggleBtn"
@@ -1664,12 +1708,12 @@ function Library:Window(p)
 	end
 	updateThemeButtonIcon(currentWindowTheme.isLightMode)
 
-	ThemeToggleBtn.MouseEnter:Connect(function()
+	TrackUIConnection(ThemeToggleBtn.MouseEnter:Connect(function()
 		tw({v = ThemeToggleBtn, t = 0.15, g = {ImageColor3 = currentWindowTheme.isLightMode and Color3.fromRGB(255, 190, 60) or Color3.fromRGB(255, 255, 255)}}):Play()
-	end)
-	ThemeToggleBtn.MouseLeave:Connect(function()
+	end))
+	TrackUIConnection(ThemeToggleBtn.MouseLeave:Connect(function()
 		tw({v = ThemeToggleBtn, t = 0.15, g = {ImageColor3 = currentWindowTheme.isLightMode and Color3.fromRGB(245, 166, 35) or Color3.fromRGB(150, 150, 160)}}):Play()
-	end)
+	end))
 
 	local function applyTheme(isLight)
 		tw({v = Background_1, t = 0.25, g = {BackgroundColor3 = isLight and Color3.fromRGB(242, 244, 248) or Color3.fromRGB(15, 15, 18)}}):Play()
@@ -1766,18 +1810,18 @@ function Library:Window(p)
 		end
 	end
 
-	ThemeToggleBtn.MouseButton1Click:Connect(function()
+	TrackUIConnection(ThemeToggleBtn.MouseButton1Click:Connect(function()
 		currentWindowTheme.isLightMode = not currentWindowTheme.isLightMode
 		local isLight = currentWindowTheme.isLightMode
 
 		tw({v = ThemeToggleBtn, t = 0.12, s = Enum.EasingStyle.Quad, d = "Out", g = {Rotation = 90, Size = UDim2.new(0, 11, 0, 11), ImageTransparency = 0.5}}):Play()
-		task.delay(0.12, function()
+		UIDelayTracked(0.12, function()
 			updateThemeButtonIcon(isLight)
 			tw({v = ThemeToggleBtn, t = 0.18, s = Enum.EasingStyle.Back, d = "Out", g = {Rotation = 0, Size = UDim2.new(0, 16, 0, 16), ImageTransparency = 0}}):Play()
 		end)
 
 		applyTheme(isLight)
-	end)
+	end))
 
 	local Page_1 = Instance.new("Frame")
 	Page_1.Name = "Page"
@@ -1959,7 +2003,7 @@ function Library:Window(p)
 			tw({v = TabBtn, t = 0.18, g = {BackgroundTransparency = isLight and 0.9 or 0.85, BackgroundColor3 = Color3.fromRGB(42, 110, 230)}}):Play()
 			tw({v = TabIndicator, t = 0.22, s = Enum.EasingStyle.Back, d = "Out", g = {BackgroundTransparency = 0, Size = UDim2.new(0, 3, 0, 20)}}):Play()
 			tw({v = TabIcon, t = 0.1, s = Enum.EasingStyle.Quad, d = "Out", g = {ImageColor3 = Color3.fromRGB(42, 110, 230), Size = UDim2.new(0, 21, 0, 21)}}):Play()
-			task.delay(0.1, function()
+			UIDelayTracked(0.1, function()
 				tw({v = TabIcon, t = 0.14, s = Enum.EasingStyle.Quad, d = "Out", g = {Size = UDim2.new(0, 18, 0, 18)}}):Play()
 			end)
 			tw({v = TabTitleLabel, t = 0.18, g = {TextColor3 = isLight and Color3.fromRGB(20, 24, 33) or Color3.fromRGB(255, 255, 255)}}):Play()
@@ -1967,28 +2011,28 @@ function Library:Window(p)
 			BreadcrumbHeader.Text = string.format("%s // %s", Title:upper(), TabTitle:upper())
 		end
 
-		ClickTab.MouseButton1Click:Connect(selectThisTab)
+		TrackUIConnection(ClickTab.MouseButton1Click:Connect(selectThisTab))
 
-		TabBtn.MouseEnter:Connect(function()
+		TrackUIConnection(TabBtn.MouseEnter:Connect(function()
 			if not InPage_1.Visible then
 				local isLight = currentWindowTheme.isLightMode
 				tw({v = TabBtn, t = 0.15, g = {BackgroundTransparency = isLight and 0.92 or 0.94, BackgroundColor3 = isLight and Color3.fromRGB(30, 35, 50) or Color3.fromRGB(255, 255, 255)}}):Play()
 				tw({v = TabIcon, t = 0.15, g = {ImageColor3 = isLight and Color3.fromRGB(50, 55, 70) or Color3.fromRGB(220, 220, 235)}}):Play()
 				tw({v = TabTitleLabel, t = 0.15, g = {TextColor3 = isLight and Color3.fromRGB(30, 35, 50) or Color3.fromRGB(235, 235, 245)}}):Play()
 			end
-		end)
+		end))
 
-		TabBtn.MouseLeave:Connect(function()
+		TrackUIConnection(TabBtn.MouseLeave:Connect(function()
 			if not InPage_1.Visible then
 				local isLight = currentWindowTheme.isLightMode
 				tw({v = TabBtn, t = 0.15, g = {BackgroundTransparency = 1}}):Play()
 				tw({v = TabIcon, t = 0.15, g = {ImageColor3 = isLight and Color3.fromRGB(100, 105, 120) or Color3.fromRGB(160, 160, 175)}}):Play()
 				tw({v = TabTitleLabel, t = 0.15, g = {TextColor3 = isLight and Color3.fromRGB(100, 105, 120) or Color3.fromRGB(180, 180, 195)}}):Play()
 			end
-		end)
+		end))
 
 		if MyIndex == 1 then
-			task.spawn(function()
+			UISpawnTracked(function()
 				task.wait(0.05)
 				selectThisTab()
 				self.Value = true
@@ -2064,15 +2108,15 @@ function Library:Window(p)
 			ContentPadding.PaddingTop = UDim.new(0, 2)
 
 			local function updateSectionHeight()
-				task.defer(function()
+				UIDeferTracked(function()
 					local contentHeight = ContentList.AbsoluteContentSize.Y + 14
 					SectionContent.Size = UDim2.new(1, 0, 0, contentHeight)
 					SectionFrame.Size = UDim2.new(1, 0, 0, 28 + contentHeight)
 				end)
 			end
 
-			ContentList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(updateSectionHeight)
-			task.delay(0.1, updateSectionHeight)
+			TrackUIConnection(ContentList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(updateSectionHeight))
+			UIDelayTracked(0.1, updateSectionHeight)
 
 			currentSection = SectionContent
 
@@ -2157,7 +2201,7 @@ function Library:Window(p)
 					tw({v = Frame_2, t = 0.09, s = Enum.EasingStyle.Quad, d = "Out", g = {Size = UDim2.new(0, 17, 0, 14)}}):Play()
 					local knobTw = tw({v = Frame_2, t = 0.22, s = Enum.EasingStyle.Back, d = "Out", g = {Position = UDim2.new(1, -16, 0.5, 0)}})
 					knobTw:Play()
-					task.delay(0.1, function()
+					UIDelayTracked(0.1, function()
 						tw({v = Frame_2, t = 0.12, s = Enum.EasingStyle.Quad, d = "Out", g = {Size = UDim2.new(0, 14, 0, 14)}}):Play()
 					end)
 				else
@@ -2166,18 +2210,18 @@ function Library:Window(p)
 					tw({v = Frame_2, t = 0.09, s = Enum.EasingStyle.Quad, d = "Out", g = {Size = UDim2.new(0, 17, 0, 14)}}):Play()
 					local knobTw = tw({v = Frame_2, t = 0.22, s = Enum.EasingStyle.Back, d = "Out", g = {Position = UDim2.new(0, 2, 0.5, 0)}})
 					knobTw:Play()
-					task.delay(0.1, function()
+					UIDelayTracked(0.1, function()
 						tw({v = Frame_2, t = 0.12, s = Enum.EasingStyle.Quad, d = "Out", g = {Size = UDim2.new(0, 14, 0, 14)}}):Play()
 					end)
 				end
 				pcall(Callback, Value)
 			end
 
-			Click.MouseButton1Click:Connect(function()
+			TrackUIConnection(Click.MouseButton1Click:Connect(function()
 				setToggleState(not Value)
-			end)
+			end))
 
-			task.delay(0.05, function()
+			UIDelayTracked(0.05, function()
 				setToggleState(Value)
 			end)
 
@@ -2233,24 +2277,24 @@ function Library:Window(p)
 			})
 
 			local Click = click(Button)
-			Click.MouseEnter:Connect(function()
+			TrackUIConnection(Click.MouseEnter:Connect(function()
 				tw({v = ArrowIcon, t = 0.18, s = Enum.EasingStyle.Quad, d = "Out", g = {Position = UDim2.new(1, -8, 0.5, 0), ImageColor3 = Color3.fromRGB(42, 110, 230)}}):Play()
 				tw({v = Button, t = 0.18, g = {BackgroundColor3 = currentWindowTheme.isLightMode and Color3.fromRGB(238, 242, 250) or Color3.fromRGB(28, 28, 36)}}):Play()
-			end)
-			Click.MouseLeave:Connect(function()
+			end))
+			TrackUIConnection(Click.MouseLeave:Connect(function()
 				tw({v = ArrowIcon, t = 0.18, s = Enum.EasingStyle.Quad, d = "Out", g = {Position = UDim2.new(1, -12, 0.5, 0), ImageColor3 = currentWindowTheme.isLightMode and Color3.fromRGB(110, 115, 130) or Color3.fromRGB(150, 150, 160)}}):Play()
 				tw({v = Button, t = 0.2, g = {BackgroundColor3 = currentWindowTheme.isLightMode and Color3.fromRGB(246, 248, 252) or Color3.fromRGB(22, 22, 28)}}):Play()
-			end)
-			Click.MouseButton1Click:Connect(function()
+			end))
+			TrackUIConnection(Click.MouseButton1Click:Connect(function()
 				jc(Click, Button)
 				tw({v = Button, t = 0.08, g = {BackgroundColor3 = currentWindowTheme.isLightMode and Color3.fromRGB(225, 230, 242) or Color3.fromRGB(38, 38, 50)}}):Play()
 				tw({v = ArrowIcon, t = 0.08, g = {Position = UDim2.new(1, -6, 0.5, 0), ImageColor3 = Color3.fromRGB(255, 255, 255)}}):Play()
-				task.delay(0.08, function()
+				UIDelayTracked(0.08, function()
 					tw({v = Button, t = 0.18, g = {BackgroundColor3 = currentWindowTheme.isLightMode and Color3.fromRGB(238, 242, 250) or Color3.fromRGB(28, 28, 36)}}):Play()
 					tw({v = ArrowIcon, t = 0.18, g = {Position = UDim2.new(1, -8, 0.5, 0), ImageColor3 = Color3.fromRGB(42, 110, 230)}}):Play()
 				end)
 				pcall(Callback)
-			end)
+			end))
 
 			local New = {}
 			function New:SetTitle(t) Config:SetTitle(t) end
@@ -2368,10 +2412,10 @@ function Library:Window(p)
 
 			updateSlider(Value)
 
-			ValueBox.FocusLost:Connect(function()
+			TrackUIConnection(ValueBox.FocusLost:Connect(function()
 				local n = tonumber(ValueBox.Text) or Min
 				updateSlider(n)
-			end)
+			end))
 
 			local dragging = false
 			local ClickTrack = click(SliderTrack)
@@ -2395,29 +2439,29 @@ function Library:Window(p)
 				end
 			end
 
-			ClickTrack.InputBegan:Connect(function(input)
+			TrackUIConnection(ClickTrack.InputBegan:Connect(function(input)
 				if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 					startDragging(input)
 				end
-			end)
+			end))
 
-			ClickTrack.InputEnded:Connect(function(input)
+			TrackUIConnection(ClickTrack.InputEnded:Connect(function(input)
 				if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 					stopDragging()
 				end
-			end)
+			end))
 
-			U.InputEnded:Connect(function(input)
+			TrackUIConnection(U.InputEnded:Connect(function(input)
 				if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 					stopDragging()
 				end
-			end)
+			end))
 
-			U.InputChanged:Connect(function(input)
+			TrackUIConnection(U.InputChanged:Connect(function(input)
 				if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 					move(input)
 				end
-			end)
+			end))
 
 			local New = {}
 			function New:SetTitle(t) Config:SetTitle(t) end
@@ -2523,20 +2567,20 @@ function Library:Window(p)
 				pcall(Callback, InputBox.Text)
 			end
 
-			InputBox.Focused:Connect(function()
+			TrackUIConnection(InputBox.Focused:Connect(function()
 				local focusStroke = currentWindowTheme.isLightMode and Color3.fromRGB(168, 168, 168) or Color3.fromRGB(168, 168, 168)
 				local focusBg = currentWindowTheme.isLightMode and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(24, 24, 32)
 				tw({v = BoxStroke, t = 0.15, g = {Color = focusStroke}}):Play()
 				tw({v = InputBox, t = 0.15, g = {BackgroundColor3 = focusBg}}):Play()
-			end)
+			end))
 
-			InputBox.FocusLost:Connect(function(...)
+			TrackUIConnection(InputBox.FocusLost:Connect(function(...)
 				local normalStroke = currentWindowTheme.isLightMode and Color3.fromRGB(205, 210, 222) or Color3.fromRGB(45, 45, 55)
 				local normalBg = currentWindowTheme.isLightMode and Color3.fromRGB(235, 238, 246) or Color3.fromRGB(17, 17, 22)
 				tw({v = BoxStroke, t = 0.15, g = {Color = normalStroke}}):Play()
 				tw({v = InputBox, t = 0.15, g = {BackgroundColor3 = normalBg}}):Play()
 				fire()
-			end)
+			end))
 
 			local New = {}
 			function New:SetTitle(t) Config:SetTitle(t) end
@@ -2591,20 +2635,20 @@ function Library:Window(p)
 
 			local listening = false
 
-			KeyButton.MouseEnter:Connect(function()
+			TrackUIConnection(KeyButton.MouseEnter:Connect(function()
 				if not listening then
 					tw({v = KeyButton, t = 0.15, g = {BackgroundColor3 = currentWindowTheme.isLightMode and Color3.fromRGB(225, 229, 239) or Color3.fromRGB(24, 24, 30)}}):Play()
 					tw({v = KeyStroke, t = 0.15, g = {Color = currentWindowTheme.isLightMode and Color3.fromRGB(180, 186, 200) or Color3.fromRGB(65, 65, 80)}}):Play()
 				end
-			end)
-			KeyButton.MouseLeave:Connect(function()
+			end))
+			TrackUIConnection(KeyButton.MouseLeave:Connect(function()
 				if not listening then
 					tw({v = KeyButton, t = 0.15, g = {BackgroundColor3 = currentWindowTheme.isLightMode and Color3.fromRGB(235, 238, 246) or Color3.fromRGB(17, 17, 22)}}):Play()
 					tw({v = KeyStroke, t = 0.15, g = {Color = currentWindowTheme.isLightMode and Color3.fromRGB(205, 210, 222) or Color3.fromRGB(45, 45, 55)}}):Play()
 				end
-			end)
+			end))
 
-			KeyButton.MouseButton1Click:Connect(function()
+			TrackUIConnection(KeyButton.MouseButton1Click:Connect(function()
 				listening = true
 				KeyButton.Text = "..."
 				tw({v = KeyStroke, t = 0.15, g = {Color = Color3.fromRGB(42, 110, 230)}}):Play()
@@ -2621,7 +2665,7 @@ function Library:Window(p)
 						pcall(Callback, Key)
 					end
 				end)
-			end)
+			end))
 
 			local New = {}
 			function New:SetTitle(t) Config:SetTitle(t) end
@@ -2793,7 +2837,7 @@ function Library:Window(p)
 			end
 
 			local ClickCP = click(ColorPicker)
-			ClickCP.MouseButton1Click:Connect(function()
+			TrackUIConnection(ClickCP.MouseButton1Click:Connect(function()
 				isOpen = not isOpen
 				if isOpen then
 					local targetX = Preview.AbsolutePosition.X - ColorpickBar.Parent.AbsolutePosition.X - 160
@@ -2803,7 +2847,7 @@ function Library:Window(p)
 				else
 					ColorpickBar.Visible = false
 				end
-			end)
+			end))
 
 			local function handleColor(input)
 				local relX = math.clamp((input.Position.X - Color_1.AbsolutePosition.X) / Color_1.AbsoluteSize.X, 0, 1)
@@ -2821,28 +2865,28 @@ function Library:Window(p)
 				updateColor()
 			end
 
-			Color_1.InputBegan:Connect(function(input)
+			TrackUIConnection(Color_1.InputBegan:Connect(function(input)
 				if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 					draggingColor = true
 					handleColor(input)
 				end
-			end)
+			end))
 
-			Hue_1.InputBegan:Connect(function(input)
+			TrackUIConnection(Hue_1.InputBegan:Connect(function(input)
 				if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 					draggingHue = true
 					handleHue(input)
 				end
-			end)
+			end))
 
-			U.InputEnded:Connect(function(input)
+			TrackUIConnection(U.InputEnded:Connect(function(input)
 				if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 					draggingColor = false
 					draggingHue = false
 				end
-			end)
+			end))
 
-			U.InputChanged:Connect(function(input)
+			TrackUIConnection(U.InputChanged:Connect(function(input)
 				if (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 					if draggingColor then
 						handleColor(input)
@@ -2850,9 +2894,9 @@ function Library:Window(p)
 						handleHue(input)
 					end
 				end
-			end)
+			end))
 
-			U.InputBegan:Connect(function(input)
+			TrackUIConnection(U.InputBegan:Connect(function(input)
 				if (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) and isOpen then
 					local bPos = ColorpickBar.AbsolutePosition
 					local bSize = ColorpickBar.AbsoluteSize
@@ -2862,9 +2906,9 @@ function Library:Window(p)
 						isOpen = false
 					end
 				end
-			end)
+			end))
 
-			HexBox.FocusLost:Connect(function()
+			TrackUIConnection(HexBox.FocusLost:Connect(function()
 				local hex = HexBox.Text:gsub("#", "")
 				if #hex == 6 then
 					local r = tonumber(hex:sub(1, 2), 16)
@@ -2878,7 +2922,7 @@ function Library:Window(p)
 						updateColor(true)
 					end
 				end
-			end)
+			end))
 
 			local New = {}
 			function New:SetTitle(t) Config:SetTitle(t) end
@@ -3021,11 +3065,11 @@ function Library:Window(p)
 				end
 			end
 
-			ClearBtn.MouseButton1Click:Connect(function()
+			TrackUIConnection(ClearBtn.MouseButton1Click:Connect(function()
 				Logger:Clear()
-			end)
+			end))
 
-			CopyBtn.MouseButton1Click:Connect(function()
+			TrackUIConnection(CopyBtn.MouseButton1Click:Connect(function()
 				local fullLog = ""
 				for _, item in pairs(LogContainer:GetChildren()) do
 					if item:IsA("TextLabel") then
@@ -3036,7 +3080,7 @@ function Library:Window(p)
 				CopyBtn.Text = "DONE"
 				task.wait(1)
 				CopyBtn.Text = "COPY"
-			end)
+			end))
 
 			return Logger
 		end
@@ -3123,12 +3167,12 @@ function Library:Window(p)
 			CodeLabel.TextYAlignment = Enum.TextYAlignment.Top
 			CodeLabel.AutomaticSize = Enum.AutomaticSize.XY
 
-			CopyBtn.MouseButton1Click:Connect(function()
+			TrackUIConnection(CopyBtn.MouseButton1Click:Connect(function()
 				if setclipboard then setclipboard(CodeText) end
 				CopyBtn.Text = "COPIED"
 				task.wait(1)
 				CopyBtn.Text = "COPY"
-			end)
+			end))
 
 			local New = {}
 			function New:SetTitle(t) Title_L.Text = tostring(t) end
@@ -3260,12 +3304,12 @@ function Library:Window(p)
 		NotifCard.Position = UDim2.new(1, 30, 0, 0)
 		tw({v = NotifCard, t = 0.25, s = Enum.EasingStyle.Cubic, d = "Out", g = {BackgroundTransparency = 0, Position = UDim2.new(0, 0, 0, 0)}}):Play()
 
-		task.delay(Time, function()
+		UIDelayTracked(Time, function()
 			local close = tw({v = NotifCard, t = 0.25, s = Enum.EasingStyle.Quad, d = "In", g = {BackgroundTransparency = 1, Position = UDim2.new(1, 30, 0, 0)}})
 			close:Play()
-			close.Completed:Connect(function()
+			TrackUIConnection(close.Completed:Connect(function()
 				NotifCard:Destroy()
-			end)
+			end))
 		end)
 	end
 
@@ -3362,18 +3406,18 @@ function Library:Window(p)
 		B2Corner.CornerRadius = UDim.new(0, 4)
 		B2Corner.Parent = B2
 
-		B1.MouseButton1Click:Connect(function()
+		TrackUIConnection(B1.MouseButton1Click:Connect(function()
 			pcall(Button1)
 			Dialog:Destroy()
-		end)
+		end))
 
-		B2.MouseButton1Click:Connect(function()
+		TrackUIConnection(B2.MouseButton1Click:Connect(function()
 			pcall(Button2)
 			Dialog:Destroy()
-		end)
+		end))
 	end
 
-	DiscordBtn.MouseButton1Click:Connect(function()
+	TrackUIConnection(DiscordBtn.MouseButton1Click:Connect(function()
 		local dlink = DiscordLink or "https://discord.gg/jEh6Mns8Sa"
 		if setclipboard then setclipboard(dlink) end
 		Tabs:Notify({
@@ -3382,7 +3426,7 @@ function Library:Window(p)
 			Time = 3,
 			Type = "normal"
 		})
-	end)
+	end))
 
 	do
 		local ResizeHandle = Instance.new("ImageButton")
@@ -3402,34 +3446,34 @@ function Library:Window(p)
 		local startPos = Vector2.new(0, 0)
 		local startSize = Vector2.new(0, 0)
 
-		ResizeHandle.MouseEnter:Connect(function()
+		TrackUIConnection(ResizeHandle.MouseEnter:Connect(function()
 			tw({v = ResizeHandle, t = 0.15, g = {ImageColor3 = Color3.fromRGB(42, 110, 230), ImageTransparency = 0}}):Play()
-		end)
+		end))
 
-		ResizeHandle.MouseLeave:Connect(function()
+		TrackUIConnection(ResizeHandle.MouseLeave:Connect(function()
 			if not isResizing then
 				tw({v = ResizeHandle, t = 0.15, g = {ImageColor3 = currentWindowTheme.isLightMode and Color3.fromRGB(150, 155, 170) or Color3.fromRGB(120, 120, 135), ImageTransparency = 0.3}}):Play()
 			end
-		end)
+		end))
 
-		ResizeHandle.MouseButton1Down:Connect(function()
+		TrackUIConnection(ResizeHandle.MouseButton1Down:Connect(function()
 			isResizing = true
 			local mouse = game.Players.LocalPlayer:GetMouse()
 			startPos = Vector2.new(mouse.X, mouse.Y)
 			startSize = Vector2.new(Shadow_1.AbsoluteSize.X, Shadow_1.AbsoluteSize.Y)
 			tw({v = ResizeHandle, t = 0.1, g = {ImageColor3 = Color3.fromRGB(42, 110, 230), ImageTransparency = 0}}):Play()
-		end)
+		end))
 
-		U.InputEnded:Connect(function(input)
+		TrackUIConnection(U.InputEnded:Connect(function(input)
 			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 				if isResizing then
 					isResizing = false
 					tw({v = ResizeHandle, t = 0.2, g = {ImageColor3 = currentWindowTheme.isLightMode and Color3.fromRGB(150, 155, 170) or Color3.fromRGB(120, 120, 135), ImageTransparency = 0.3}}):Play()
 				end
 			end
-		end)
+		end))
 
-		U.InputChanged:Connect(function(input)
+		TrackUIConnection(U.InputChanged:Connect(function(input)
 			if isResizing and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 				local mouse = game.Players.LocalPlayer:GetMouse()
 				local deltaX = mouse.X - startPos.X
@@ -3438,9 +3482,9 @@ function Library:Window(p)
 				local newHeight = math.clamp(startSize.Y + deltaY, 260, 800)
 				Shadow_1.Size = UDim2.new(0, newWidth, 0, newHeight)
 			end
-		end)
+		end))
 
-		Close_1.MouseButton1Click:Connect(function()
+		TrackUIConnection(Close_1.MouseButton1Click:Connect(function()
 			Tabs:Dialog({
 				Title = "Close interface?",
 				Button1 = {
@@ -3453,14 +3497,14 @@ function Library:Window(p)
 					Title = 'Cancel',
 				}
 			})
-		end)
+		end))
 
 		local isHidden = false
 		local function setUIVisibility(visible)
 			isHidden = not visible
 			if isHidden then
 				tw({v = Background_1, t = 0.15, g = {GroupTransparency = 1}}):Play()
-				task.delay(0.15, function()
+				UIDelayTracked(0.15, function()
 					if isHidden then
 						Shadow_1.Visible = false
 					end
@@ -3469,7 +3513,7 @@ function Library:Window(p)
 				tw({v = ReopenBtn, t = 0.25, s = Enum.EasingStyle.Back, d = "Out", g = {GroupTransparency = 0}}):Play()
 			else
 				tw({v = ReopenBtn, t = 0.15, s = Enum.EasingStyle.Quad, d = "In", g = {Position = UDim2.new(0.5, 0, 0, -45), GroupTransparency = 1}}):Play()
-				task.delay(0.15, function()
+				UIDelayTracked(0.15, function()
 					if not isHidden then
 						ReopenBtn.Visible = false
 					end
@@ -3483,9 +3527,9 @@ function Library:Window(p)
 			setUIVisibility(isHidden)
 		end
 
-		Minisize_1.MouseButton1Click:Connect(function()
+		TrackUIConnection(Minisize_1.MouseButton1Click:Connect(function()
 			setUIVisibility(false)
-		end)
+		end))
 
 		-- Allow the collapsed reopen pill to be dragged anywhere on screen.
 		local reopenDragging = false
@@ -3494,7 +3538,7 @@ function Library:Window(p)
 		local reopenStartPosition = nil
 		local reopenDragInput = nil
 
-		ReopenClick.InputBegan:Connect(function(input)
+		TrackUIConnection(ReopenClick.InputBegan:Connect(function(input)
 			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 				reopenDragging = true
 				reopenMoved = false
@@ -3502,9 +3546,9 @@ function Library:Window(p)
 				reopenStartPosition = ReopenBtn.Position
 				reopenDragInput = input
 			end
-		end)
+		end))
 
-		U.InputChanged:Connect(function(input)
+		TrackUIConnection(U.InputChanged:Connect(function(input)
 			if not reopenDragging then return end
 			if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
 				local delta = input.Position - reopenDragStart
@@ -3518,29 +3562,29 @@ function Library:Window(p)
 					ReopenBtn.Position = UDim2.new(0, x, 0, y)
 				end
 			end
-		end)
+		end))
 
-		U.InputEnded:Connect(function(input)
+		TrackUIConnection(U.InputEnded:Connect(function(input)
 			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 				reopenDragging = false
 			end
-		end)
+		end))
 
-		ReopenClick.MouseButton1Click:Connect(function()
+		TrackUIConnection(ReopenClick.MouseButton1Click:Connect(function()
 			if not reopenMoved then
 				setUIVisibility(true)
 			end
 			reopenMoved = false
-		end)
+		end))
 
 		if keybindConnection then keybindConnection:Disconnect() end
-		keybindConnection = U.InputBegan:Connect(function(input)
+		keybindConnection = TrackUIConnection(U.InputBegan:Connect(function(input)
 			if (input.KeyCode == Enum.KeyCode.LeftControl or (Tabs and Tabs.UIToggleKeybind and input.KeyCode == Tabs.UIToggleKeybind)) then
 				if not U:GetFocusedTextBox() then
 					toggleUI()
 				end
 			end
-		end)
+		end))
 
 		function Tabs:SetUIToggleKeybind(newKey)
 			Tabs.UIToggleKeybind = newKey
@@ -3660,14 +3704,14 @@ function Library:Window(p)
 		Image = "zap"
 	})
 
-	task.spawn(function()
+	UISpawnTracked(function()
 		local startTime = tick()
 		local RunService = game:GetService("RunService")
 		local Stats = game:GetService("Stats")
 		local frameCount = 0
 		local lastFpsUpdate = tick()
 
-		RunService.RenderStepped:Connect(function()
+		TrackUIConnection(RunService.RenderStepped:Connect(function()
 			frameCount = frameCount + 1
 			local now = tick()
 			if now - lastFpsUpdate >= 1 then
@@ -3676,7 +3720,7 @@ function Library:Window(p)
 				frameCount = 0
 				lastFpsUpdate = now
 			end
-		end)
+		end))
 
 		while task.wait(1) do
 			if not ScreenGui.Parent then break end
