@@ -3532,6 +3532,225 @@ local RecorderTab = Window:Tab({Title = "Recorder", Icon = "clipboard-list"}) do
 end
 -- // === RECORDER END ===========================================
 
+-- // === DETECT ACTIVITY =========================================
+local DetectActivityTab = Window:Tab({Title = "DETECT ACTIVITY", Icon = "activity"}) do
+    DetectActivityTab:Section({Title = "Game Mode & Match State Detector"})
+    DetectActivityTab:Label({
+        Title = "Detects game mode, map, lobby/game state, wave and relevant replicated attributes.",
+        Desc = "Press DETECT to start a passive capture. STOP saves the log as a TXT file."
+    })
+
+    local DetectStatus = DetectActivityTab:Label({Title = "Status: Ready", Desc = "No active capture"})
+    local DetectFileName = "Vector_DetectActivity.txt"
+    local detectActive = false
+    local detectLines = {}
+    local detectConnections = {}
+    local detectSeen = {}
+    local detectMaxLines = 3000
+
+    local function DetectValue(value)
+        local valueType = typeof(value)
+        if valueType == "Instance" then
+            local ok, fullName = pcall(function() return value:GetFullName() end)
+            return ok and fullName or value.Name
+        elseif valueType == "Vector3" or valueType == "Vector2" or valueType == "CFrame" then
+            return tostring(value)
+        elseif valueType == "table" then
+            local ok, encoded = pcall(function() return HttpService:JSONEncode(value) end)
+            return ok and encoded or tostring(value)
+        end
+        return tostring(value)
+    end
+
+    local function DetectWrite(category, message)
+        if not detectActive or #detectLines >= detectMaxLines then return end
+        local stamp = os.date("%Y-%m-%d %H:%M:%S")
+        local elapsed = string.format("%.3f", os.clock())
+        detectLines[#detectLines + 1] = string.format("[%s | +%ss] [%s] %s", stamp, elapsed, category, message)
+        if DetectStatus then
+            DetectStatus:SetTitle("Recording: " .. tostring(#detectLines) .. " events")
+            DetectStatus:SetDesc(message)
+        end
+    end
+
+    local function DetectRelevantName(name)
+        local key = string.lower(tostring(name or ""))
+        return key:find("difficulty", 1, true)
+            or key:find("mode", 1, true)
+            or key:find("map", 1, true)
+            or key:find("wave", 1, true)
+            or key:find("state", 1, true)
+            or key:find("game", 1, true)
+            or key:find("health", 1, true)
+            or key:find("modifier", 1, true)
+            or key:find("vote", 1, true)
+            or key:find("round", 1, true)
+    end
+
+    local function DetectConnect(signal, callback)
+        local ok, connection = pcall(function()
+            return signal:Connect(callback)
+        end)
+        if ok and connection then
+            detectConnections[#detectConnections + 1] = connection
+            TrackConnection(connection)
+            return connection
+        end
+        return nil
+    end
+
+    local function DetectBindInstance(instance, scope)
+        if not detectActive or detectSeen[instance] then return end
+        detectSeen[instance] = true
+
+        if instance:IsA("ValueBase") then
+            local value = DetectValue(instance.Value)
+            DetectWrite("SNAPSHOT", scope .. "." .. instance.Name .. " = " .. value)
+            DetectConnect(instance.Changed, function(newValue)
+                DetectWrite("GAME_MODE", scope .. "." .. instance.Name .. " changed to " .. DetectValue(newValue))
+            end)
+        end
+
+        local attributes = instance:GetAttributes()
+        for attributeName, attributeValue in pairs(attributes) do
+            if DetectRelevantName(attributeName) then
+                DetectWrite("SNAPSHOT", scope .. "." .. instance.Name .. " attribute " .. attributeName .. " = " .. DetectValue(attributeValue))
+            end
+        end
+
+        DetectConnect(instance.AttributeChanged, function(attributeName)
+            if DetectRelevantName(attributeName) then
+                DetectWrite("GAME_MODE", scope .. "." .. instance.Name .. " attribute " .. attributeName .. " changed to " .. DetectValue(instance:GetAttribute(attributeName)))
+            end
+        end)
+    end
+
+    local function DetectBindTree(root, scope, includeAllValues)
+        if not root then return end
+        DetectBindInstance(root, scope)
+        for _, descendant in ipairs(root:GetDescendants()) do
+            if includeAllValues or descendant:IsA("ValueBase") or DetectRelevantName(descendant.Name) then
+                DetectBindInstance(descendant, scope)
+            end
+        end
+        DetectConnect(root.DescendantAdded, function(descendant)
+            if includeAllValues or descendant:IsA("ValueBase") or DetectRelevantName(descendant.Name) then
+                DetectBindInstance(descendant, scope)
+            end
+        end)
+    end
+
+    local function DetectSnapshot()
+        local state = ReplicatedStorage:FindFirstChild("State")
+        local replicators = ReplicatedStorage:FindFirstChild("StateReplicators")
+        local lobbyHud = PlayerGui:FindFirstChild("ReactLobbyHud")
+        local gameHud = PlayerGui:FindFirstChild("ReactUniversalHotbar")
+
+        DetectWrite("SESSION", "GameState=" .. tostring(GameState)
+            .. " | PlaceId=" .. tostring(game.PlaceId)
+            .. " | JobId=" .. tostring(game.JobId))
+        DetectWrite("SESSION", "LobbyHUD=" .. tostring(lobbyHud ~= nil)
+            .. " | GameHUD=" .. tostring(gameHud ~= nil))
+
+        if state then
+            DetectBindTree(state, "ReplicatedStorage.State", true)
+        else
+            DetectWrite("WARNING", "ReplicatedStorage.State not found")
+        end
+
+        if replicators then
+            DetectBindTree(replicators, "ReplicatedStorage.StateReplicators", false)
+        else
+            DetectWrite("WARNING", "ReplicatedStorage.StateReplicators not found")
+        end
+    end
+
+    local function StartDetectActivity()
+        if detectActive then return end
+        detectActive = true
+        table.clear(detectLines)
+        table.clear(detectConnections)
+        table.clear(detectSeen)
+
+        DetectWrite("DETECTOR", "Capture started")
+        DetectSnapshot()
+
+        DetectConnect(PlayerGui.ChildAdded, function(child)
+            if child.Name == "ReactLobbyHud" or child.Name == "ReactUniversalHotbar"
+                or child.Name == "PlayerCountdown" or child.Name == "LoadingScreen" then
+                DetectWrite("GAME_MODE", "PlayerGui added " .. child.Name)
+            end
+        end)
+        DetectConnect(PlayerGui.ChildRemoved, function(child)
+            if child.Name == "ReactLobbyHud" or child.Name == "ReactUniversalHotbar"
+                or child.Name == "PlayerCountdown" or child.Name == "LoadingScreen" then
+                DetectWrite("GAME_MODE", "PlayerGui removed " .. child.Name)
+            end
+        end)
+
+        local state = ReplicatedStorage:FindFirstChild("State")
+        local replicators = ReplicatedStorage:FindFirstChild("StateReplicators")
+        if state then
+            DetectConnect(state.ChildAdded, function(child)
+                DetectBindTree(child, "ReplicatedStorage.State", true)
+            end)
+        end
+        if replicators then
+            DetectConnect(replicators.ChildAdded, function(child)
+                DetectBindTree(child, "ReplicatedStorage.StateReplicators", false)
+            end)
+        end
+
+        DetectStatus:SetTitle("Recording: " .. tostring(#detectLines) .. " events")
+        DetectStatus:SetDesc("Collecting game mode and match-state changes")
+    end
+
+    local function StopDetectActivity()
+        if not detectActive then
+            DetectStatus:SetTitle("Status: Ready")
+            DetectStatus:SetDesc("No active capture")
+            return
+        end
+
+        DetectWrite("DETECTOR", "Capture stopped")
+        detectActive = false
+
+        for _, connection in ipairs(detectConnections) do
+            pcall(function() connection:Disconnect() end)
+            Runtime.Connections[connection] = nil
+        end
+        table.clear(detectConnections)
+
+        local content = table.concat(detectLines, "\n") .. "\n"
+        if writefile then
+            local ok, err = pcall(writefile, DetectFileName, content)
+            if ok then
+                DetectStatus:SetTitle("Saved: " .. DetectFileName)
+                DetectStatus:SetDesc(tostring(#detectLines) .. " events saved")
+                Window:Notify({Title = "Detection Saved", Desc = DetectFileName, Time = 4, Type = "normal"})
+            else
+                DetectStatus:SetTitle("Save failed")
+                DetectStatus:SetDesc(tostring(err))
+            end
+        else
+            DetectStatus:SetTitle("Save unavailable")
+            DetectStatus:SetDesc("Executor does not support writefile")
+        end
+    end
+
+    DetectActivityTab:Button({
+        Title = "▶ DETECT",
+        Desc = "Start recording game mode and match-state information",
+        Callback = StartDetectActivity
+    })
+    DetectActivityTab:Button({
+        Title = "■ STOP",
+        Desc = "Stop capture and save the TXT log",
+        Callback = StopDetectActivity
+    })
+end
+-- // === DETECT ACTIVITY END ====================================
+
 Window:Line()
 
 local Settings = Window:Tab({Title = "Settings", Icon = "settings"}) do
