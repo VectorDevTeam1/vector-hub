@@ -1,3 +1,13 @@
+-- Remove the legacy standalone Recorder window even when the library is already loaded.
+pcall(function()
+    local player = game:GetService("Players").LocalPlayer
+    local playerGui = player and player:FindFirstChild("PlayerGui")
+    local legacyRecorder = playerGui and playerGui:FindFirstChild("vector_recorder_ui")
+    if legacyRecorder then
+        legacyRecorder:Destroy()
+    end
+end)
+
 local Globals = getgenv()
 
 if shared.TDSTable then
