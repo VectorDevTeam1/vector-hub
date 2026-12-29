@@ -3503,12 +3503,12 @@ local RecorderTab = Window:Tab({Title = "Recorder", Icon = "clipboard-list"}) do
                 local pos = typeof(rawPos) == "Vector3" and rawPos or tower:GetPivot().Position
                 RecorderWrite(string.format('TDS:Place("%s", %.3f, %.3f, %.3f)', name, pos.X, pos.Y, pos.Z))
                 RecorderLog("Placed " .. name .. " (#" .. index .. ")")
-                replicator:GetAttributeChangedSignal("Upgrade"):Connect(function()
+                TrackConnection(replicator:GetAttributeChangedSignal("Upgrade"):Connect(function()
                     if recorderActive then
                         RecorderWrite(string.format("TDS:Upgrade(%d)", index))
                         RecorderLog("Upgraded tower #" .. index)
                     end
-                end)
+                end))
             end)
         end))
         TrackConnection(recorderFolder.ChildRemoved:Connect(function(tower)
