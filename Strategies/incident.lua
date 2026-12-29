@@ -19,7 +19,7 @@ end
 task.wait(1)
 
 TDS:Loadout("DJ Booth", "Mercenary Base", "Hacker", "Assassin", "Gatling Gun")
-TDS:Mode("Hard")
+TDS:Mode("Christmas2026")
 
 TDS:Place("Assassin", -5.082862377166748, 1.6587132215499878, 28.0500545501709)
 TDS:Upgrade(1)
