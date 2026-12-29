@@ -62,6 +62,10 @@ TDS:Upgrade(4)
 TDS:Upgrade(4)
 TDS:Upgrade(4)
 
+-- Finish upgrading the Gatling early, matching the proven FastCoinV2 build order.
+TDS:Upgrade(3)
+TDS:Upgrade(3)
+
 TDS:Place("Hacker", 2.5798254013061523, 242.99998474121094, 266.0452575683594)
 TDS:Upgrade(5)
 TDS:Upgrade(5)
@@ -76,7 +80,6 @@ TDS:Upgrade(5)
 TDS:Upgrade(5)
 TDS:Ability(5, "Hologram Tower", {towerPosition = Vector3.new(0, 243, 161.15362548828125), towerToClone = 3}, true)
 
-TDS:Upgrade(3)
 TDS:Upgrade(1)
 TDS:Upgrade(2)
 TDS:Upgrade(1)
