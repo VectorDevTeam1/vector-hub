@@ -162,8 +162,8 @@ TDS:Upgrade(15)
 TDS:Upgrade(15)
 TDS:SetOption(15, "Trap", "Bear Traps")
 
--- Do not hard-wait for wave 37: placement retries until the game accepts it
--- (for example, once enough cash is available).
+TDS:WaitForWave(37)
+
 TDS:Place("Mercenary Base", -3.4044113159179688, 243, 157.8949737548828)
 TDS:Upgrade(16)
 TDS:Upgrade(16)
