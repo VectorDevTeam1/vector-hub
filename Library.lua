@@ -4554,6 +4554,33 @@ function TDS:Loadout(...)
             end
         end
 
+        -- Avoid cycling the inventory when a restarted strategy requests
+        -- the exact loadout that is already equipped.
+        local function NormalizeLoadout(loadout)
+            local normalized = {}
+            for i = 1, 5 do
+                local towerName = loadout[i]
+                normalized[i] = (type(towerName) == "string" and towerName ~= "") and towerName or "None"
+            end
+            return normalized
+        end
+
+        local CurrentLoadout = NormalizeLoadout(CurrentlyEquipped)
+        local DesiredLoadout = NormalizeLoadout(towers)
+        local LoadoutMatches = true
+
+        for i = 1, 5 do
+            if CurrentLoadout[i] ~= DesiredLoadout[i] then
+                LoadoutMatches = false
+                break
+            end
+        end
+
+        if LoadoutMatches then
+            Logger:Log("Loadout already matches strategy; skipping inventory changes.")
+            return true
+        end
+
         for _, CurrentTower in ipairs(CurrentlyEquipped) do
             if CurrentTower ~= "None" then
                 local UnequipDone = false
