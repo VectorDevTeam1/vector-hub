@@ -27,6 +27,7 @@ TDS:GameInfo("Retro The Heights", {
 
 TDS:Place("Brawler", -3.730, 0.562, 5.380)
 TDS:Place("Brawler", -5.770, 0.562, 5.380)
+TDS:Ready()
 TDS:Upgrade(2)
 TDS:Upgrade(1)
 TDS:Place("Gatling Gun", -5.974, 1.562, -27.668)
