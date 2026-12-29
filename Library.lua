@@ -1849,12 +1849,30 @@ end
 
 local function DownloadFile(url, path)
     local ok, data = pcall(game.HttpGet, game, url)
-    if not ok or type(data) ~= "string" or data == "" then
-        return false
+    if not ok then
+        return false, "HTTP request failed: " .. tostring(data)
+    end
+    if type(data) ~= "string" then
+        return false, "HTTP response is not a string (type: " .. type(data) .. ")"
+    end
+    if data == "" then
+        return false, "HTTP response is empty"
     end
 
-    local writeOk = pcall(writefile, path, data)
-    return writeOk and isfile(path)
+    local writeOk, writeErr = pcall(writefile, path, data)
+    if not writeOk then
+        return false, "writefile failed: " .. tostring(writeErr)
+    end
+
+    local checkOk, exists = pcall(isfile, path)
+    if not checkOk then
+        return false, "isfile check failed: " .. tostring(exists)
+    end
+    if not exists then
+        return false, "file is still missing after write"
+    end
+
+    return true
 end
 
 local function EnsureStrategiesLocal()
@@ -1869,9 +1887,14 @@ end
 
 RefreshStrategy = function(name)
     local url = AVAILABLE_STRATS[name]
-    if not url then return false end
+    if not url then return false, "unknown strategy: " .. tostring(name) end
     EnsureFolder(STRAT_DIR)
-    return DownloadFile(url, STRAT_DIR .. "/" .. name .. ".lua")
+    local path = STRAT_DIR .. "/" .. name .. ".lua"
+    local ok, reason = DownloadFile(url, path)
+    if not ok then
+        return false, (reason or "unknown download error") .. " | URL: " .. url .. " | Path: " .. path
+    end
+    return true
 end
 
 local function GetStrategyCode(name)
@@ -2402,20 +2425,38 @@ local AutoStrat = Window:Tab({Title = "Auto-Strat", Icon = "play"}) do
         Desc = "Скачивает свежие версии с GitHub",
         Callback = function()
             local downloaded, failed = 0, 0
+            local errors = {}
             for name in pairs(AVAILABLE_STRATS) do
-                if RefreshStrategy(name) then
+                local ok, reason = RefreshStrategy(name)
+                if ok then
                     downloaded = downloaded + 1
                 else
                     failed = failed + 1
+                    errors[#errors + 1] = name .. ": " .. tostring(reason or "unknown error")
+                    warn("[Vector] Strategy download failed: " .. errors[#errors])
                 end
             end
 
             local dropdownUpdated = RebuildStrategyNames()
-            local message = ("Файлы: %d обновлено, %d ошибок. Список стратегий синхронизирован."):format(downloaded, failed)
-            if not dropdownUpdated then
-                message = message .. " Если новый пункт не появился сразу, перезапусти вкладку/скрипт: текущая версия UI не предоставляет метод обновления открытого Dropdown."
+            local incidentPath = STRAT_DIR .. "/incident.lua"
+            local incidentExists = false
+            local checkOk, checkResult = pcall(isfile, incidentPath)
+            if checkOk then incidentExists = checkResult end
+
+            local message = ("Файлы: %d обновлено, %d ошибок. incident.lua: %s. Dropdown: %s."):format(
+                downloaded,
+                failed,
+                incidentExists and "файл найден" or "файл НЕ найден",
+                dropdownUpdated and "обновлён" or "не удалось обновить"
+            )
+            if #errors > 0 then
+                message = message .. " Ошибки: " .. table.concat(errors, " || ")
             end
-            Window:Notify({Title = "Auto-Strat", Desc = message, Time = 8, Type = failed > 0 and "error" or "normal"})
+            if not dropdownUpdated then
+                message = message .. " Перезапусти вкладку/скрипт, если пункт не появился."
+            end
+            warn("[Vector] Strategy refresh report: " .. message)
+            Window:Notify({Title = "Auto-Strat", Desc = message, Time = 12, Type = (failed > 0 or not incidentExists) and "error" or "normal"})
         end
     })
 
