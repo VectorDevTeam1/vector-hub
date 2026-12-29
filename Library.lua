@@ -3274,7 +3274,7 @@ local RecorderTab = Window:Tab({Title = "Recorder", Icon = "clipboard-list"}) do
     local function RecorderWrite(command)
         if not recorderActive then return end
         if appendfile then
-            local ok, err = pcall(appendfile, recorderFile, command .. "\\n")
+            local ok, err = pcall(appendfile, recorderFile, command .. "\n")
             if not ok then
                 RecorderLog("Save error: " .. tostring(err))
             end
@@ -3325,7 +3325,7 @@ local RecorderTab = Window:Tab({Title = "Recorder", Icon = "clipboard-list"}) do
         table.clear(recorderTowers)
         if writefile then
             local header = string.format(
-                'local TDS = shared.TDSTable or loadstring(game:HttpGet("https://raw.githubusercontent.com/VectorDevTeam1/vector-hub/refs/heads/main/Library.lua"))()\\n\\nTDS:Loadout("%s", "%s", "%s", "%s", "%s")\\nTDS:Mode("%s")\\nTDS:GameInfo("%s", {%s})\\n\\n',
+                'local TDS = shared.TDSTable or loadstring(game:HttpGet("https://raw.githubusercontent.com/VectorDevTeam1/vector-hub/refs/heads/main/Library.lua"))()\n\nTDS:Loadout("%s", "%s", "%s", "%s", "%s")\nTDS:Mode("%s")\nTDS:GameInfo("%s", {%s})\n\n',
                 towers[1], towers[2], towers[3], towers[4], towers[5], mode, map, modifiers
             )
             local ok, err = pcall(writefile, recorderFile, header)
