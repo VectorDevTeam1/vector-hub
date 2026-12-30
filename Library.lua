@@ -401,7 +401,8 @@ local DefaultSettings = {
     AutoProgressionStatus = "Status: waiting... | Mode: None",
     AutoMedic = false,
     AutoTrials = false,
-    ActiveStrategy = "default"
+    ActiveStrategy = "default",
+    StrategyManuallyStopped = false
 }
 
 
@@ -535,6 +536,10 @@ function TDS:ResetAllStates()
 end
 
 function TDS:RunStrategy()
+    if Globals.StrategyManuallyStopped then
+        return false
+    end
+
     if Globals.activeStrategyThread then
         pcall(task.cancel, Globals.activeStrategyThread)
         Globals.activeStrategyThread = nil
@@ -563,11 +568,15 @@ function TDS:RunStrategy()
         return false
     end
 
+    TDS.ActiveStrat = true
+    TDS["active_strat"] = true
     Globals.activeStrategyThread = SpawnTracked(function()
         Globals.tdsReplaying = true
         local runOk, runError = pcall(strategyFn)
         Globals.tdsReplaying = false
         Globals.activeStrategyThread = nil
+        TDS.ActiveStrat = false
+        TDS["active_strat"] = false
 
         if not runOk then
             warn("[Vector] Strategy runtime error: " .. tostring(runError))
@@ -595,12 +604,11 @@ local function LoadSettings()
     end
 
     for key, DefaultVal in pairs(DefaultSettings) do
-        if Globals[key] == nil then
-            if data[key] ~= nil then
-                Globals[key] = data[key]
-            else
-                Globals[key] = DefaultVal
-            end
+        if data[key] ~= nil then
+            -- The on-disk config is the latest explicitly saved user choice.
+            Globals[key] = data[key]
+        elseif Globals[key] == nil then
+            Globals[key] = DefaultVal
         end
     end
 
@@ -2021,10 +2029,21 @@ local function GetStrategyCode(name)
 end
 
 local function StopStrategy()
+    -- Persist the explicit stop so Auto Rejoin/Restart cannot silently relaunch it.
+    SetSetting("StrategyManuallyStopped", true)
+
     if CurrentStratThread then
         pcall(task.cancel, CurrentStratThread)
         CurrentStratThread = nil
     end
+    if Globals.activeStrategyThread then
+        pcall(task.cancel, Globals.activeStrategyThread)
+        Globals.activeStrategyThread = nil
+    end
+
+    Globals.tdsReplaying = false
+    TDS.ActiveStrat = false
+    TDS["active_strat"] = false
     CurrentStratName = nil
     SetStrategyStatus("Stopped")
 end
@@ -2064,6 +2083,9 @@ local function StartStrategy(name)
 
     Globals.ActiveStrategy = name
     SetSetting("ActiveStrategy", name)
+    SetSetting("StrategyManuallyStopped", false)
+    TDS.ActiveStrat = true
+    TDS["active_strat"] = true
 
     CurrentStratName = name
     SetStrategyStatus("Starting: " .. name)
@@ -2083,6 +2105,8 @@ local function StartStrategy(name)
         end
         CurrentStratThread = nil
         CurrentStratName = nil
+        TDS.ActiveStrat = false
+        TDS["active_strat"] = false
         SetStrategyStatus(ok and ("Finished: " .. name) or ("Error: " .. name))
     end)
 
@@ -5307,15 +5331,12 @@ TDS.MedicChain = MedicChainWrapper
 
 -- // === AUTO-STRAT CORE (END) ==================================  ← КОНЕЦ ВСТАВКИ
 
-if GameState == "GAME" and Globals.AutoRejoin and isfile(GetStratFile()) then
-    local stratContent = pcall(readfile, GetStratFile()) and readfile(GetStratFile()) or ""
-    if stratContent:find(":Loadout%(") then
-        TDS.LoadoutPending = true
-    end
-    SpawnTracked(function()
-        task.wait(2)
-        TDS:RunStrategy()
-    end)
+-- A selected/saved strategy is configuration, not permission to execute it.
+-- Strategy execution starts only from the Auto-Strat Start button or the explicit
+-- Auto Restart flow after a completed match. This prevents startup in the map-selection lobby.
+if Globals.StrategyManuallyStopped then
+    TDS.ActiveStrat = false
+    TDS["active_strat"] = false
 end
 
 -- // misc utility
