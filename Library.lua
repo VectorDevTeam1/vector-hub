@@ -625,31 +625,49 @@ function TDS:RunStrategy()
 end
 
 -- // load & save
+-- Vector_Config.json is the persistent source of truth across loadstring executions.
 local function SaveSettings()
     local DataToSave = {}
-    for key, _ in pairs(DefaultSettings) do
+    for key in pairs(DefaultSettings) do
         DataToSave[key] = Globals[key]
     end
-    writefile(FileName, HttpService:JSONEncode(DataToSave))
+
+    local success, err = pcall(function()
+        writefile(FileName, HttpService:JSONEncode(DataToSave))
+    end)
+    if not success then
+        warn("[Vector] Could not save settings to " .. FileName .. ": " .. tostring(err))
+    end
+    return success
 end
 
 local function LoadSettings()
     local data = {}
-    if isfile(FileName) then
-        pcall(function()
-            data = HttpService:JSONDecode(readfile(FileName))
-        end)
+
+    local readSuccess, readError = pcall(function()
+        if isfile(FileName) then
+            local decoded = HttpService:JSONDecode(readfile(FileName))
+            if type(decoded) == "table" then
+                data = decoded
+            end
+        end
+    end)
+    if not readSuccess then
+        warn("[Vector] Could not read settings from " .. FileName .. ": " .. tostring(readError))
     end
 
-    for key, DefaultVal in pairs(DefaultSettings) do
-        if data[key] ~= nil then
-            -- The on-disk config is the latest explicitly saved user choice.
-            Globals[key] = data[key]
-        elseif Globals[key] == nil then
-            Globals[key] = DefaultVal
+    -- Always restore from disk (or defaults for keys absent/invalid in older files).
+    -- Do not let stale getgenv() values override the user's saved configuration.
+    for key, defaultValue in pairs(DefaultSettings) do
+        local savedValue = data[key]
+        if savedValue ~= nil and type(savedValue) == type(defaultValue) then
+            Globals[key] = savedValue
+        else
+            Globals[key] = defaultValue
         end
     end
 
+    -- Create the config on first run and migrate older configs with newly added keys.
     SaveSettings()
 end
 
