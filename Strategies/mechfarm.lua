@@ -18,7 +18,6 @@ TDS:Mode("Fallen")
 TDS:GameInfo("Retro The Heights", {
     Committed = true,
     SpeedyEnemies = true,
-    HiddenEnemies = true,
     Fog = true,
     ExplodingEnemies = true,
     Limitation = true
