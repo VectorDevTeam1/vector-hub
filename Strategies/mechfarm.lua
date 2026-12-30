@@ -20,7 +20,6 @@ TDS:GameInfo("Retro The Heights", {
     SpeedyEnemies = true,
     HiddenEnemies = true,
     Fog = true,
-    FlyingEnemies = true,
     ExplodingEnemies = true,
     Limitation = true
 })
