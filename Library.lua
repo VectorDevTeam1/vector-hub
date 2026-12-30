@@ -306,6 +306,44 @@ if not SendRequest then
     warn("failure: no http function")
     return
 end
+local function SendDiscordWebhook(url, payload)
+    if type(url) ~= "string" then
+        return false, "invalid URL", "Webhook URL is not a string"
+    end
+
+    url = url:match("^%s*(.-)%s*$")
+    if url == "" then
+        return false, "empty URL", "Webhook URL is empty"
+    end
+
+    local requestOk, response = pcall(function()
+        return SendRequest({
+            Url = url,
+            Method = "POST",
+            Headers = { ["Content-Type"] = "application/json" },
+            Body = HttpService:JSONEncode(payload)
+        })
+    end)
+
+    if not requestOk then
+        return false, "request error", tostring(response)
+    end
+    if type(response) ~= "table" then
+        return false, "no response", tostring(response)
+    end
+
+    local status = tonumber(response.StatusCode or response.Status or response.status_code)
+    local body = tostring(response.Body or response.body or "")
+    if not status then
+        return false, "unknown status", body ~= "" and body or "HTTP response did not contain a status code"
+    end
+    if status < 200 or status >= 300 then
+        return false, tostring(status), body ~= "" and body or "Discord rejected the webhook request"
+    end
+
+    return true, tostring(status), body
+end
+
 
 local BackToLobbyRunning = false
 local AutoPickupsRunning = false
@@ -3896,27 +3934,23 @@ local Settings = Window:Tab({Title = "Settings", Icon = "settings"}) do
                 return
             end
 
-            local success, response = pcall(function()
-                return SendRequest({
-                    Url = Globals.WebhookURL,
-                    Method = "POST",
-                    Headers = { ["Content-Type"] = "application/json" },
-                    Body = game:GetService("HttpService"):JSONEncode({["content"] = "Webhook Test"})
-                })
-            end)
+            local success, status, detail = SendDiscordWebhook(Globals.WebhookURL, {
+                content = "Webhook Test"
+            })
 
-            if success and response.StatusCode >= 200 and response.StatusCode < 300 then
+            if success then
                 Window:Notify({
-                    Title = "ADS",
-                    Desc = "Webhook sent successfully and is working!",
-                    Time = 3,
+                    Title = "Webhook",
+                    Desc = "Тест отправлен (HTTP " .. status .. ").",
+                    Time = 4,
                     Type = "normal"
                 })
             else
+                warn("[Vector] Webhook test failed (" .. tostring(status) .. "): " .. tostring(detail))
                 Window:Notify({
-                    Title = "Error",
-                    Desc = "Invalid Webhook, Discord returned an error.",
-                    Time = 5,
+                    Title = "Webhook Error",
+                    Desc = tostring(status) .. ": " .. tostring(detail):sub(1, 180),
+                    Time = 8,
                     Type = "error"
                 })
             end
@@ -4250,14 +4284,20 @@ local function HandlePostMatch(skipRejoin)
         }}
     }
 
-    pcall(function()
-        SendRequest({
-            Url = Globals.WebhookURL,
-            Method = "POST",
-            Headers = { ["Content-Type"] = "application/json" },
-            Body = game:GetService("HttpService"):JSONEncode(PostData)
-        })
-    end)
+    local sent, status, detail = SendDiscordWebhook(Globals.WebhookURL, PostData)
+    if not sent then
+        warn("[Vector] Results webhook failed (" .. tostring(status) .. "): " .. tostring(detail))
+        if Window then
+            Window:Notify({
+                Title = "Results Webhook Failed",
+                Desc = tostring(status) .. ": " .. tostring(detail):sub(1, 180),
+                Time = 8,
+                Type = "error"
+            })
+        end
+    else
+        print("[Vector] Results webhook delivered (HTTP " .. tostring(status) .. ")")
+    end
 
     task.wait(1.5)
 
